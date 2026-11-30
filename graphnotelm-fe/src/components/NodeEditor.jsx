@@ -1,17 +1,26 @@
-import { useEffect, useRef, useState, useMemo, memo, useCallback } from 'react'
-import { useEditor, EditorContent } from '@tiptap/react'
+import { useEffect, useLayoutEffect, useRef, useState, useMemo, memo } from 'react'
+import { useEditor, useEditorState, EditorContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Placeholder from '@tiptap/extension-placeholder'
+import TextAlign from '@tiptap/extension-text-align'
+import Highlight from '@tiptap/extension-highlight'
+import { TextStyle, Color, FontFamily, FontSize } from '@tiptap/extension-text-style'
+import { TaskList, TaskItem } from '@tiptap/extension-list'
 import SearchSelect from './SearchSelect'
 import NoteEditorToolbar from './NoteEditorToolbar'
+import NoteSelectionMenu from './NoteSelectionMenu'
+import EditorIcon from './editorIcons'
 import { NodeRef } from './NodeRefExtension'
 import { NoteImage } from './NoteImageExtension'
 import { getImageFiles, uploadAndInsertImages } from '../utils/imageUpload'
 import { useNodePreview, NodePreviewCard } from './NodePreview'
 import { formatDue } from '../utils/review'
 import NodeFlashcards from './NodeFlashcards'
+import './NoteEditor.css'
 
 const CONNECTIONS_OPEN_KEY = 'graphnotelm:connectionsOpen'
+const PAPER_KEY = 'graphnotelm:paperStyle'   // 'dark' | 'light'
+const WIDTH_KEY = 'graphnotelm:pageWidth'    // 'page' | 'wide'
 
 // Group edges by relationship type so each type's label is shown once rather than on every chip.
 function groupByRelType(edges) {
@@ -22,6 +31,103 @@ function groupByRelType(edges) {
     groups.get(key).push(edge)
   }
   return [...groups].map(([relTypeId, groupEdges]) => ({ relTypeId, edges: groupEdges }))
+}
+
+function findScrollParent(el) {
+  let node = el?.parentElement
+  while (node && node !== document.body) {
+    const oy = window.getComputedStyle(node).overflowY
+    if (oy === 'auto' || oy === 'scroll') return node
+    node = node.parentElement
+  }
+  return null
+}
+
+function usePreference(key, allowed, fallback) {
+  const [value, setValue] = useState(() => {
+    const saved = localStorage.getItem(key)
+    return allowed.includes(saved) ? saved : fallback
+  })
+  function update(next) {
+    setValue(next)
+    localStorage.setItem(key, next)
+  }
+  return [value, update]
+}
+
+// Word and character counts for the status bar. Its own component so typing only
+// re-renders this line, not the whole editor.
+function DocStats({ editor }) {
+  const stats = useEditorState({
+    editor,
+    selector: ctx => {
+      const ed = ctx.editor
+      if (!ed) return null
+      const text = ed.state.doc.textBetween(0, ed.state.doc.content.size, ' ', ' ')
+      const words = (text.match(/\S+/g) || []).length
+      return { words, chars: text.replace(/\s/g, '').length }
+    },
+  })
+  if (!stats) return null
+  const minutes = Math.max(1, Math.round(stats.words / 220))
+  return (
+    <span className="doc-stats" aria-live="off">
+      {stats.words.toLocaleString()} {stats.words === 1 ? 'word' : 'words'}
+      <span className="doc-stats-sep" aria-hidden="true">·</span>
+      {stats.chars.toLocaleString()} characters
+      {stats.words > 0 && <><span className="doc-stats-sep" aria-hidden="true">·</span>{minutes} min read</>}
+    </span>
+  )
+}
+
+// "Saving…" while edits are pending or in flight, "Saved" once they've landed, and a
+// warning if the last save failed (the page keeps retrying on the next edit).
+// `titleEdits` counts the user's title edits (loading a note sets the title too, and
+// that must not read as an unsaved change).
+function SaveIndicator({ editor, saveStatus, titleEdits }) {
+  const [dirty, setDirty] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const prevStatus = useRef(saveStatus)
+
+  useEffect(() => {
+    if (!editor) return
+    const onUpdate = () => setDirty(true)
+    editor.on('update', onUpdate)
+    return () => { editor.off('update', onUpdate) }
+  }, [editor])
+
+  // Remounted per note (the editor is keyed by note), so the count at mount is the baseline.
+  const titleBaseline = useRef(titleEdits)
+  useEffect(() => {
+    if (titleEdits !== titleBaseline.current) setDirty(true)
+  }, [titleEdits])
+
+  useEffect(() => {
+    if (saveStatus === 'saving') { setDirty(false); setFailed(false) }
+    if (prevStatus.current === 'saving' && saveStatus === 'idle') setFailed(true)
+    if (saveStatus === 'saved') setFailed(false)
+    prevStatus.current = saveStatus
+  }, [saveStatus])
+
+  if (failed && !dirty) {
+    return (
+      <span className="doc-save doc-save--error" role="status" title="The last change couldn't be saved. Keep typing to retry.">
+        <EditorIcon name="cloudOff" size={17} /> Not saved
+      </span>
+    )
+  }
+  if (dirty || saveStatus === 'saving') {
+    return (
+      <span className="doc-save" role="status">
+        <span className="save-spinner doc-save-spinner" aria-hidden="true" /> Saving…
+      </span>
+    )
+  }
+  return (
+    <span className={`doc-save${saveStatus === 'saved' ? ' doc-save--fresh' : ''}`} role="status" title="All changes saved">
+      <EditorIcon name="cloud" size={17} /> Saved
+    </span>
+  )
 }
 
 const NodeEditor = memo(function NodeEditor({
@@ -49,7 +155,6 @@ const NodeEditor = memo(function NodeEditor({
   saveStatus,
   isPinned,
   onTogglePin,
-  onSave,
   onDelete,
   onToggleMetadata,
   onConfirmDraft,
@@ -64,6 +169,7 @@ const NodeEditor = memo(function NodeEditor({
   onAddInverseConnection,
   onRemoveConnection,
   onNavigate,
+  onCreateNode,
   onError,
 }) {
   // useEditor binds editorProps once, and this component stays mounted while the
@@ -71,6 +177,11 @@ const NodeEditor = memo(function NodeEditor({
   const editorRef = useRef(null)
   const imageContextRef = useRef(null)
   imageContextRef.current = { graphId, nodeId: selectedNodeId, onError }
+
+  // The link popover in the toolbar; Ctrl+K opens it from the keyboard.
+  const [linkOpen, setLinkOpen] = useState(false)
+  const openLinkRef = useRef(null)
+  openLinkRef.current = () => setLinkOpen(true)
 
   function insertImageFiles(files) {
     const editorInstance = editorRef.current
@@ -94,7 +205,22 @@ const NodeEditor = memo(function NodeEditor({
           shouldAutoLink: url => /^(https?:\/\/|www\.)/i.test(url),
         },
       }),
-      Placeholder.configure({ placeholder: 'start writing...' }),
+      Placeholder.configure({
+        includeChildren: false,
+        placeholder: ({ editor: ed, node }) => {
+          if (node.type.name === 'heading') return `Heading ${node.attrs.level}`
+          if (ed.isEmpty) return 'Start writing… (# for a heading, - for a list)'
+          return ''
+        },
+      }),
+      TextAlign.configure({ types: ['heading', 'paragraph'] }),
+      Highlight.configure({ multicolor: true }),
+      TextStyle,
+      Color,
+      FontFamily,
+      FontSize,
+      TaskList,
+      TaskItem.configure({ nested: true }),
       NodeRef,
       NoteImage,
     ],
@@ -102,6 +228,21 @@ const NodeEditor = memo(function NodeEditor({
     editable: !nodeLoading,
     onUpdate: ({ editor }) => setNodeNote(editor.getHTML()),
     editorProps: {
+      attributes: { 'aria-label': 'Note body', spellcheck: 'true' },
+      handleKeyDown: (_view, event) => {
+        const mod = event.ctrlKey || event.metaKey
+        if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k') {
+          event.preventDefault()
+          openLinkRef.current?.()
+          return true
+        }
+        if (mod && event.key === '\\') {
+          event.preventDefault()
+          editorRef.current?.chain().focus().unsetAllMarks().clearNodes().run()
+          return true
+        }
+        return false
+      },
       // Only take over when the clipboard carries image files; text and HTML paste as usual.
       handlePaste: (_view, event) => {
         const files = getImageFiles(event.clipboardData?.files)
@@ -124,6 +265,10 @@ const NodeEditor = memo(function NodeEditor({
   })
   editorRef.current = editor
 
+  // Page look — remembered across notes and sessions
+  const [paper, setPaper] = usePreference(PAPER_KEY, ['dark', 'light'], 'dark')
+  const [pageWidth, setPageWidth] = usePreference(WIDTH_KEY, ['page', 'wide'], 'page')
+
   // Node-ref picker
   const [refPicker, setRefPicker] = useState(null) // { x, y, query } | null
   const refPickerRef = useRef(null)
@@ -133,8 +278,13 @@ const NodeEditor = memo(function NodeEditor({
       if (refPickerRef.current && !refPickerRef.current.contains(e.target))
         setRefPicker(null)
     }
+    function onKey(e) { if (e.key === 'Escape') setRefPicker(null) }
     window.addEventListener('mousedown', onDown)
-    return () => window.removeEventListener('mousedown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('mousedown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
   }, [refPicker])
 
   function handleInsertNodeRef(rect) {
@@ -143,7 +293,8 @@ const NodeEditor = memo(function NodeEditor({
       editor.chain().focus().unsetNodeRef().run()
       return
     }
-    setRefPicker({ x: rect.left, y: rect.bottom + 6, query: '' })
+    const x = Math.min(rect.left, window.innerWidth - 260)
+    setRefPicker({ x: Math.max(8, x), y: rect.bottom + 6, query: '' })
   }
 
   function handlePickNode(node) {
@@ -178,7 +329,7 @@ const NodeEditor = memo(function NodeEditor({
     }
     el.addEventListener('click', onCapture, true)
     return () => el.removeEventListener('click', onCapture, true)
-  }, [onNavigate])
+  }, [onNavigate, selectedNodeId])
 
   // Folder dropdown for draft node
   const [folderDropdownOpen, setFolderDropdownOpen] = useState(false)
@@ -192,6 +343,21 @@ const NodeEditor = memo(function NodeEditor({
     window.addEventListener('mousedown', onDown)
     return () => window.removeEventListener('mousedown', onDown)
   }, [folderDropdownOpen])
+
+  // ⋯ menu in the top bar
+  const [moreOpen, setMoreOpen] = useState(false)
+  const moreRef = useRef(null)
+  useEffect(() => {
+    if (!moreOpen) return
+    function onDown(e) { if (moreRef.current && !moreRef.current.contains(e.target)) setMoreOpen(false) }
+    function onKey(e) { if (e.key === 'Escape') setMoreOpen(false) }
+    window.addEventListener('mousedown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('mousedown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [moreOpen])
 
   // Connections section — collapsed by default; the choice carries across notes and sessions
   const [connectionsOpen, setConnectionsOpen] = useState(() => localStorage.getItem(CONNECTIONS_OPEN_KEY) === 'true')
@@ -208,33 +374,33 @@ const NodeEditor = memo(function NodeEditor({
   const nodePreview = useNodePreview(graph, graphId)
   useEffect(() => { nodePreview.hide() }, [selectedNodeId]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Sticky header — detect when header has scrolled to the top of the scroll container
-  const headerRef = useRef(null)
-  const [isSticky, setIsSticky] = useState(false)
+  // Title on the page grows to fit long titles. Once it scrolls out of view, the top
+  // bar shows it instead so you always know which note you're in.
+  const titleRef = useRef(null)
+  const [titleHidden, setTitleHidden] = useState(false)
+  const [titleEdits, setTitleEdits] = useState(0)
+  useLayoutEffect(() => {
+    const el = titleRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${el.scrollHeight}px`
+  }, [nodeTitle, selectedNodeId, pageWidth])
 
   useEffect(() => {
-    const header = headerRef.current
-    if (!header) return
-    let container = header.parentElement
-    while (container && container !== document.body) {
-      const oy = window.getComputedStyle(container).overflowY
-      if (oy === 'auto' || oy === 'scroll') break
-      container = container.parentElement
-    }
-    if (!container || container === document.body) return
-    setIsSticky(false)
-    const check = () => {
-      if (!headerRef.current) return
-      const hTop = headerRef.current.getBoundingClientRect().top
-      const cTop = container.getBoundingClientRect().top
-      setIsSticky(Math.round(hTop) <= Math.round(cTop))
-    }
-    container.addEventListener('scroll', check, { passive: true })
-    return () => container.removeEventListener('scroll', check)
+    const el = titleRef.current
+    if (!el) return
+    setTitleHidden(false)
+    const root = findScrollParent(el)
+    const observer = new IntersectionObserver(
+      ([entry]) => setTitleHidden(!entry.isIntersecting),
+      { root, rootMargin: '-56px 0px 0px 0px', threshold: 0 },
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
   }, [selectedNodeId])
 
   // Re-sync editor content when the loaded note changes for the current node
-  // (selectedNodeId switches are handled by the `key` on editor-body remounting this component)
+  // (selectedNodeId switches are handled by the `key` on doc-editor remounting the content)
   useEffect(() => {
     if (!editor) return
     const note = graph.nodes?.[selectedNodeId]?.note || ''
@@ -270,32 +436,74 @@ const NodeEditor = memo(function NodeEditor({
   const incoming = isDraft ? draftIncoming : computedIncoming
 
   if (!selectedNodeId) {
-    return <p className="empty-editor">Select a node or create a new one.</p>
+    return (
+      <div className="doc-empty">
+        <div className="doc-empty-art" aria-hidden="true"><EditorIcon name="page" size={44} /></div>
+        <h2>No note open</h2>
+        <p>Pick a note from the sidebar, or start a new one.</p>
+        {onCreateNode && (
+          <button className="doc-empty-btn" onClick={onCreateNode}>
+            <EditorIcon name="plus" size={16} /> New note
+          </button>
+        )}
+      </div>
+    )
   }
 
-  return (
-    <div className="editor-body" key={selectedNodeId}>
+  const folderId = isDraft ? draftFolderId : graph.nodes?.[selectedNodeId]?.folderId
+  const folder = folderId ? foldersList.find(f => f.id === folderId) : null
 
-      <div ref={headerRef} className={`editor-sticky-header${isSticky ? ' is-pinned' : ''}`}>
-        {/* Title + actions */}
-        <div className="topic-row">
-          <input
-            className="topic-input"
-            value={nodeTitle}
-            onChange={e => setNodeTitle(e.target.value)}
-            placeholder="node title..."
-            disabled={nodeLoading}
-          />
-          <div className="form-actions">
+  // Clicking the empty part of the page (below the text) puts the cursor at the end,
+  // the way a word processor behaves.
+  function handlePageMouseDown(e) {
+    if (!editor || nodeLoading) return
+    if (e.target === e.currentTarget || e.target.classList?.contains('doc-page-fill')) {
+      e.preventDefault()
+      editor.commands.focus('end')
+    }
+  }
+
+  function handleTitleKeyDown(e) {
+    if (e.key === 'Enter' || (e.key === 'ArrowDown' && e.currentTarget.selectionStart === e.currentTarget.value.length)) {
+      e.preventDefault()
+      editor?.commands.focus('start')
+    }
+  }
+
+  const confidenceTitle = memory
+    ? `Measured from ${memory.reviews} review${memory.reviews === 1 ? '' : 's'} — the chance you'd still remember this a week from now. `
+      + `Next review ${formatDue(memory.dueAt)}.${selfRating ? ` Self-rated ${selfRating}.` : ''}`
+    : confidenceRate != null
+      ? `Self-rated ${confidenceRate}/10. Review this note to measure it.`
+      : 'No confidence yet. Rate it in Note details, or review the note.'
+
+  return (
+    <div className="doc" key={selectedNodeId}>
+
+      <div className="doc-topbar">
+        <div className="doc-titlebar">
+          <div className="doc-crumbs">
+            <span className="doc-crumb-folder" style={folder?.color ? { '--folder-color': folder.color } : undefined}>
+              <EditorIcon name="folder" size={15} />
+              {folder ? folder.name : 'Unfiled'}
+            </span>
+            <span className={`doc-crumb-title${titleHidden ? ' is-visible' : ''}`} aria-hidden={!titleHidden}>
+              <span className="doc-crumb-sep">/</span>
+              {nodeTitle || 'Untitled note'}
+            </span>
+            {isDraft && <span className="doc-draft-badge">Draft</span>}
+          </div>
+
+          <div className="doc-actions">
             {isDraft ? (
               <div className="draft-create-group" ref={folderDropdownRef}>
                 <button
                   onClick={onConfirmDraft}
                   disabled={!nodeTitle.trim()}
-                  title="Create node"
-                  className={`draft-create-main${foldersList.length > 0 ? ' draft-create-main--split' : ''}`}
+                  title={nodeTitle.trim() ? 'Create note' : 'Give the note a title first'}
+                  className={`doc-create-btn draft-create-main${foldersList.length > 0 ? ' draft-create-main--split' : ''}`}
                 >
-                  Create
+                  Create note
                   {draftFolderId && (() => {
                     const f = foldersList.find(f => f.id === draftFolderId)
                     return f ? (
@@ -305,9 +513,10 @@ const NodeEditor = memo(function NodeEditor({
                 </button>
                 {foldersList.length > 0 && (
                   <button
-                    className="draft-create-chevron"
+                    className="doc-create-btn draft-create-chevron"
                     onClick={() => setFolderDropdownOpen(v => !v)}
                     title="Choose folder"
+                    aria-label="Choose folder"
                     disabled={!nodeTitle.trim()}
                   >
                     <svg viewBox="0 0 8 5" fill="currentColor" width="8" height="5">
@@ -343,70 +552,59 @@ const NodeEditor = memo(function NodeEditor({
               </div>
             ) : (
               <>
-                {saveStatus === 'saving' && <span className="save-indicator save-spinner" title="Saving…" />}
-                {saveStatus === 'saved' && (
-                  <span className="save-indicator save-check">
-                    <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M2 7l4 4 6-6" />
-                    </svg>
-                    Saved
-                  </span>
-                )}
+                <SaveIndicator editor={editor} saveStatus={saveStatus} titleEdits={titleEdits} />
                 <span
-                  className={`confidence-badge${memory ? ' confidence-badge--measured' : ''}`}
-                  title={memory
-                    ? `Measured from ${memory.reviews} review${memory.reviews === 1 ? '' : 's'} — the chance you'd still remember this a week from now. `
-                      + `Next review ${formatDue(memory.dueAt)}.${selfRating ? ` Self-rated ${selfRating}.` : ''}`
-                    : confidenceRate != null
-                      ? `Self-rated ${confidenceRate}/10. Review this note to measure it.`
-                      : 'No confidence yet. Rate it in Metadata, or review the note.'}
+                  className={`doc-confidence${memory ? ' doc-confidence--measured' : ''}`}
+                  title={confidenceTitle}
+                  tabIndex={0}
+                  aria-label={`Confidence ${confidenceRate != null ? confidenceRate : 'not set'}. ${confidenceTitle}`}
                 >
-                  {confidenceRate != null ? 'Confidence: ' + confidenceRate : 'Confidence: —'}
+                  <span className="doc-confidence-meter" aria-hidden="true">
+                    <span style={{ width: `${confidenceRate != null ? Math.min(100, Math.max(0, confidenceRate * 10)) : 0}%` }} />
+                  </span>
+                  {confidenceRate != null ? confidenceRate : '—'}
                 </span>
                 <button
-                  className={`btn-meta-info${isPinned ? ' btn-pin-active' : ''}`}
+                  className={`doc-icon-btn${isPinned ? ' is-active' : ''}`}
                   onClick={onTogglePin}
                   title={isPinned ? 'Unpin note' : 'Pin note'}
+                  aria-label={isPinned ? 'Unpin note' : 'Pin note'}
+                  aria-pressed={!!isPinned}
                 >
-                  <svg viewBox="0 0 16 16" fill="currentColor" width="13" height="13">
-                    <path d="M9.828.722a.5.5 0 0 1 .354.146l4.95 4.95a.5.5 0 0 1 0 .707c-.48.48-1.072.588-1.503.588-.177 0-.335-.018-.46-.039l-3.134 3.134a5.927 5.927 0 0 1 .16 1.013c.046.702-.032 1.687-.72 2.375a.5.5 0 0 1-.707 0l-2.829-2.828-3.182 3.182c-.195.195-1.219.902-1.414.707-.195-.195.512-1.22.707-1.414l3.182-3.182-2.828-2.829a.5.5 0 0 1 0-.707c.688-.688 1.673-.767 2.375-.72a5.922 5.922 0 0 1 1.013.16l3.134-3.133a2.772 2.772 0 0 1-.04-.461c0-.43.108-1.022.589-1.503a.5.5 0 0 1 .353-.146z"/>
-                  </svg>
+                  <EditorIcon name="pin" size={17} />
                 </button>
-                <button className="btn-meta-info" onClick={onToggleMetadata} title="Node metadata"><span className="app-icon icon-info" /></button>
+                <button className="doc-icon-btn" onClick={onToggleMetadata} title="Note details" aria-label="Note details">
+                  <EditorIcon name="info" size={18} />
+                </button>
+                <div className="doc-more" ref={moreRef}>
+                  <button
+                    className={`doc-icon-btn${moreOpen ? ' is-active' : ''}`}
+                    onClick={() => setMoreOpen(v => !v)}
+                    title="More"
+                    aria-label="More note actions"
+                    aria-haspopup="menu"
+                    aria-expanded={moreOpen}
+                  >
+                    <EditorIcon name="more" size={18} />
+                  </button>
+                  {moreOpen && (
+                    <div className="doc-more-menu" role="menu">
+                      <button role="menuitem" onClick={() => { setMoreOpen(false); onReviewNote?.() }}>
+                        <EditorIcon name="check" size={16} /> Review this note
+                      </button>
+                      <button role="menuitem" onClick={() => { setMoreOpen(false); onToggleMetadata?.() }}>
+                        <EditorIcon name="info" size={16} /> Note details
+                      </button>
+                      <div className="doc-more-sep" />
+                      <button role="menuitem" className="danger" onClick={() => { setMoreOpen(false); onDelete?.() }}>
+                        <EditorIcon name="trash" size={16} /> Delete note
+                      </button>
+                    </div>
+                  )}
+                </div>
               </>
             )}
           </div>
-        </div>
-
-        {/* Tags — compact row under the title; hidden while the header is pinned */}
-        <div className="header-tags">
-          {localTags.map(tagId => {
-            const tagColor = graph.tags?.[tagId]?.color
-            return (
-              <span
-                key={tagId}
-                className="tag-pill"
-                style={tagColor ? { color: tagColor, borderColor: tagColor, background: tagColor + '20' } : undefined}
-              >
-                {getTagName(tagId)}
-                <button className="pill-remove" onClick={() => onRemoveTag(tagId)} title="Remove tag"><span className="app-icon icon-close" /></button>
-              </span>
-            )
-          })}
-          {tagsList.length === 0
-            ? <span className="header-tags-hint">Create tags in Manage Types to label notes.</span>
-            : tagsList.some(t => !localTags.includes(t.id)) && (
-                <div className="header-tag-picker">
-                  <SearchSelect
-                    value=""
-                    onChange={tagId => { if (tagId) onAddTag(tagId) }}
-                    options={tagsList
-                      .filter(t => !localTags.includes(t.id))
-                      .map(t => ({ id: t.id, label: t.name }))}
-                    placeholder="+ tag"
-                  />
-                </div>
-              )}
         </div>
 
         <NoteEditorToolbar
@@ -414,15 +612,298 @@ const NodeEditor = memo(function NodeEditor({
           onInsertNodeRef={handleInsertNodeRef}
           onInsertImages={files => insertImageFiles(getImageFiles(files))}
           canInsertImages={!isDraft && !!graphId && !nodeLoading}
+          linkOpen={linkOpen}
+          onLinkOpenChange={setLinkOpen}
         />
       </div>
 
-      {/* Note */}
-      <div className={`field note-editor-frame${nodeLoading ? ' note-editor--loading' : ''}`}>
-        <div ref={editorContentRef}>
-          <EditorContent editor={editor} className="note-editor" />
-        </div>
+      <div className={`doc-canvas doc-canvas--${pageWidth}`}>
+        <article
+          className={`doc-page${nodeLoading ? ' is-loading' : ''}`}
+          data-paper={paper}
+          onMouseDown={handlePageMouseDown}
+        >
+          <textarea
+            ref={titleRef}
+            className="doc-title"
+            value={nodeTitle}
+            onChange={e => { setNodeTitle(e.target.value.replace(/\n/g, ' ')); setTitleEdits(n => n + 1) }}
+            onKeyDown={handleTitleKeyDown}
+            placeholder="Untitled note"
+            disabled={nodeLoading}
+            rows={1}
+            aria-label="Note title"
+            autoFocus={isDraft}
+          />
+
+          {/* Tags under the title */}
+          <div className="doc-tags">
+            {localTags.map(tagId => {
+              const tagColor = graph.tags?.[tagId]?.color
+              return (
+                <span
+                  key={tagId}
+                  className="tag-pill doc-tag"
+                  style={tagColor ? { color: tagColor, borderColor: tagColor, background: tagColor + '20' } : undefined}
+                >
+                  {getTagName(tagId)}
+                  <button className="pill-remove" onClick={() => onRemoveTag(tagId)} title="Remove tag" aria-label={`Remove tag ${getTagName(tagId)}`}><span className="app-icon icon-close" /></button>
+                </span>
+              )
+            })}
+            {tagsList.length === 0
+              ? localTags.length === 0 && <span className="doc-tags-hint">No tags yet — create some in Manage Types.</span>
+              : tagsList.some(t => !localTags.includes(t.id)) && (
+                  <div className="doc-tag-picker">
+                    <SearchSelect
+                      value=""
+                      onChange={tagId => { if (tagId) onAddTag(tagId) }}
+                      options={tagsList
+                        .filter(t => !localTags.includes(t.id))
+                        .map(t => ({ id: t.id, label: t.name }))}
+                      placeholder="+ Add tag"
+                    />
+                  </div>
+                )}
+          </div>
+
+          <div ref={editorContentRef} className="doc-body">
+            <EditorContent editor={editor} className="note-editor" />
+          </div>
+          <div className="doc-page-fill" aria-hidden="true" />
+        </article>
+
+        <NoteSelectionMenu editor={editor} onInsertNodeRef={handleInsertNodeRef} />
+
+        {/* Connections — collapsible; the header keeps edge counts visible while closed */}
+        <section className="doc-section">
+          <button
+            type="button"
+            className="doc-section-toggle"
+            onClick={toggleConnections}
+            aria-expanded={connectionsOpen}
+          >
+            <span className={`doc-section-chevron${connectionsOpen ? ' open' : ''}`} aria-hidden="true">
+              <EditorIcon name="chevronDown" size={16} />
+            </span>
+            <span className="doc-section-title">Connections</span>
+            <span className="connections-summary" title={`${outgoing.length} outgoing, ${incoming.length} incoming`}>
+              <span className="arrow-out">→</span> {outgoing.length}
+              <span className="arrow-in">←</span> {incoming.length}
+            </span>
+          </button>
+
+          {connectionsOpen && (
+            <div className="doc-section-body">
+              <div className="relations-grid">
+
+                <div className="relation-col">
+                  <div className="doc-subhead">
+                    <span className="arrow-glyph arrow-out">→</span> This note points to
+                  </div>
+                  {outgoing.length === 0
+                    ? <span className="relation-empty">No outgoing connections</span>
+                    : groupByRelType(outgoing).map(({ relTypeId, edges }) => {
+                        const relColor = graph.relationships?.[relTypeId]?.color
+                        return (
+                          <div
+                            key={relTypeId}
+                            className="relation-group"
+                            style={relColor ? { '--rel-color': relColor } : undefined}
+                          >
+                            <div className="relation-group-label">{relTypeId ? getRelTypeName(relTypeId) : 'untyped'}</div>
+                            <div className="relation-list">
+                              {edges.map(r => (
+                                <div
+                                  key={r.targetNodeId}
+                                  className="relation-tag outgoing"
+                                  role="link"
+                                  tabIndex={0}
+                                  onClick={() => onNavigate(r.targetNodeId)}
+                                  onKeyDown={e => { if (e.key === 'Enter') onNavigate(r.targetNodeId) }}
+                                  onMouseEnter={e => nodePreview.show(r.targetNodeId, e.currentTarget)}
+                                  onMouseLeave={nodePreview.hide}
+                                >
+                                  <span className="relation-tag-title">{getNodeTitle(r.targetNodeId)}</span>
+                                  <span className="x" role="button" aria-label="Remove connection" onClick={e => { e.stopPropagation(); nodePreview.hide(); onRemoveConnection(r.targetNodeId) }}><span className="app-icon icon-close" /></span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )
+                      })
+                  }
+                </div>
+
+                <div className="relation-col">
+                  <div className="doc-subhead">
+                    <span className="arrow-glyph arrow-in">←</span> Points to this note
+                  </div>
+                  {incoming.length === 0
+                    ? <span className="relation-empty">Nothing points here yet</span>
+                    : groupByRelType(incoming).map(({ relTypeId, edges }) => {
+                        const relColor = graph.relationships?.[relTypeId]?.color
+                        return (
+                          <div
+                            key={relTypeId}
+                            className="relation-group"
+                            style={relColor ? { '--rel-color': relColor } : undefined}
+                          >
+                            <div className="relation-group-label">
+                              {relTypeId ? (getRelTypeInverse(relTypeId) || getRelTypeName(relTypeId)) : 'untyped'}
+                            </div>
+                            <div className="relation-list">
+                              {edges.map(r => (
+                                <div
+                                  key={r.sourceNodeId}
+                                  className="relation-tag incoming"
+                                  role="link"
+                                  tabIndex={0}
+                                  onClick={() => onNavigate(r.sourceNodeId)}
+                                  onKeyDown={e => { if (e.key === 'Enter') onNavigate(r.sourceNodeId) }}
+                                  onMouseEnter={e => nodePreview.show(r.sourceNodeId, e.currentTarget)}
+                                  onMouseLeave={nodePreview.hide}
+                                >
+                                  <span className="relation-tag-title">{getNodeTitle(r.sourceNodeId)}</span>
+                                  {isDraft && <span className="x" role="button" aria-label="Remove connection" onClick={e => { e.stopPropagation(); nodePreview.hide(); onRemoveDraftIncoming(r.sourceNodeId) }}><span className="app-icon icon-close" /></span>}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )
+                      })
+                  }
+                </div>
+
+              </div>
+
+              <div className="connections-add">
+                <div className="doc-subhead">Add a connection</div>
+                <div className="link-row">
+                  <div className="direction-toggle" role="group" aria-label="Connection direction">
+                    <button
+                      type="button"
+                      className={connDirection === 'out' ? 'active' : ''}
+                      onClick={() => setConnDirection('out')}
+                      title="From this note to another"
+                      aria-pressed={connDirection === 'out'}
+                    >
+                      <span className="arrow-out">→</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={connDirection === 'in' ? 'active' : ''}
+                      onClick={() => setConnDirection('in')}
+                      title="From another note to this one"
+                      aria-pressed={connDirection === 'in'}
+                    >
+                      <span className="arrow-in">←</span>
+                    </button>
+                  </div>
+                  {connDirection === 'out' ? (
+                    <>
+                      <span className="link-row-source">{nodeTitle || '(untitled)'}</span>
+                      <SearchSelect
+                        key="out-rel"
+                        value={connRelType}
+                        onChange={setConnRelType}
+                        options={relTypesList.map(r => ({ id: r.id, label: r.name }))}
+                        placeholder="connects to..."
+                      />
+                      <SearchSelect
+                        key="out-target"
+                        value={connTarget}
+                        onChange={setConnTarget}
+                        options={nodesList
+                          .filter(n => n.id !== selectedNodeId && !localRelDict[n.id])
+                          .map(n => ({ id: n.id, label: n.title || '(untitled)' }))}
+                        placeholder="target note..."
+                      />
+                      <button className="doc-add-btn" onClick={onAddConnection}>Add</button>
+                    </>
+                  ) : (
+                    <>
+                      <SearchSelect
+                        key="in-source"
+                        value={connInverseTarget}
+                        onChange={setConnInverseTarget}
+                        options={nodesList
+                          .filter(n => n.id !== selectedNodeId && !incoming.some(r => r.sourceNodeId === n.id))
+                          .map(n => ({ id: n.id, label: n.title || '(untitled)' }))}
+                        placeholder="source note..."
+                      />
+                      <SearchSelect
+                        key="in-rel"
+                        value={connInverseRelType}
+                        onChange={setConnInverseRelType}
+                        options={relTypesList.map(r => ({ id: r.id, label: r.name }))}
+                        placeholder="connects to..."
+                      />
+                      <span className="link-row-source">{nodeTitle || '(untitled)'}</span>
+                      <button className="doc-add-btn" onClick={onAddInverseConnection}>Add</button>
+                    </>
+                  )}
+                </div>
+                {relTypesList.length === 0 && <p className="hint">Create relationship types in Manage Types.</p>}
+              </div>
+            </div>
+          )}
+        </section>
+
+        {!isDraft && (
+          <section className="doc-section doc-section--flashcards">
+            <NodeFlashcards
+              graphId={graphId}
+              nodeId={selectedNodeId}
+              onError={onError}
+              onCardsChanged={onCardsChanged}
+              onReview={onReviewNote}
+            />
+          </section>
+        )}
       </div>
+
+      <footer className="doc-statusbar">
+        <DocStats editor={editor} />
+        <div className="doc-statusbar-controls">
+          <div className="doc-seg" role="group" aria-label="Page style">
+            <button
+              className={paper === 'dark' ? 'is-active' : ''}
+              onClick={() => setPaper('dark')}
+              aria-pressed={paper === 'dark'}
+              title="Dark page"
+            >
+              <EditorIcon name="moon" size={14} /> <span className="doc-seg-label">Dark</span>
+            </button>
+            <button
+              className={paper === 'light' ? 'is-active' : ''}
+              onClick={() => setPaper('light')}
+              aria-pressed={paper === 'light'}
+              title="Light page, like paper"
+            >
+              <EditorIcon name="sun" size={14} /> <span className="doc-seg-label">Light</span>
+            </button>
+          </div>
+          <div className="doc-seg" role="group" aria-label="Page width">
+            <button
+              className={pageWidth === 'page' ? 'is-active' : ''}
+              onClick={() => setPageWidth('page')}
+              aria-pressed={pageWidth === 'page'}
+              title="Page width, easier to read"
+            >
+              <EditorIcon name="widthNarrow" size={14} /> <span className="doc-seg-label">Page</span>
+            </button>
+            <button
+              className={pageWidth === 'wide' ? 'is-active' : ''}
+              onClick={() => setPageWidth('wide')}
+              aria-pressed={pageWidth === 'wide'}
+              title="Use the full width"
+            >
+              <EditorIcon name="widthWide" size={14} /> <span className="doc-seg-label">Wide</span>
+            </button>
+          </div>
+        </div>
+      </footer>
 
       {/* Node-ref picker */}
       {refPicker && (
@@ -435,6 +916,7 @@ const NodeEditor = memo(function NodeEditor({
             className="node-ref-picker-search"
             autoFocus
             placeholder="Search notes…"
+            aria-label="Search notes to link"
             value={refPicker.query}
             onChange={e => setRefPicker(p => ({ ...p, query: e.target.value }))}
           />
@@ -459,187 +941,6 @@ const NodeEditor = memo(function NodeEditor({
               <div className="node-ref-picker-empty">No notes found</div>
             )}
           </div>
-        </div>
-      )}
-
-      {/* Connections — collapsible; the header keeps edge counts visible while closed */}
-      <div className="field">
-        <button
-          type="button"
-          className="connections-toggle"
-          onClick={toggleConnections}
-          aria-expanded={connectionsOpen}
-        >
-          <span className={`folder-chevron${connectionsOpen ? ' open' : ''}`}>›</span>
-          <span className="field-label">Connections</span>
-          <span className="connections-summary" title={`${outgoing.length} outgoing, ${incoming.length} incoming`}>
-            <span className="arrow-out">→</span> {outgoing.length}
-            <span className="arrow-in">←</span> {incoming.length}
-          </span>
-        </button>
-
-        {connectionsOpen && (
-          <>
-            <div className="relations-grid">
-
-              <div className="relation-col">
-                <div className="field-label">
-                  <span className="arrow-glyph arrow-out">→</span> outgoing
-                </div>
-                {outgoing.length === 0
-                  ? <span className="relation-empty">no outgoing connections</span>
-                  : groupByRelType(outgoing).map(({ relTypeId, edges }) => {
-                      const relColor = graph.relationships?.[relTypeId]?.color
-                      return (
-                        <div
-                          key={relTypeId}
-                          className="relation-group"
-                          style={relColor ? { '--rel-color': relColor } : undefined}
-                        >
-                          <div className="relation-group-label">{relTypeId ? getRelTypeName(relTypeId) : 'untyped'}</div>
-                          <div className="relation-list">
-                            {edges.map(r => (
-                              <div
-                                key={r.targetNodeId}
-                                className="relation-tag outgoing"
-                                onClick={() => onNavigate(r.targetNodeId)}
-                                onMouseEnter={e => nodePreview.show(r.targetNodeId, e.currentTarget)}
-                                onMouseLeave={nodePreview.hide}
-                              >
-                                <span className="relation-tag-title">{getNodeTitle(r.targetNodeId)}</span>
-                                <span className="x" onClick={e => { e.stopPropagation(); nodePreview.hide(); onRemoveConnection(r.targetNodeId) }}><span className="app-icon icon-close" /></span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )
-                    })
-                }
-              </div>
-
-              <div className="relation-col">
-                <div className="field-label">
-                  <span className="arrow-glyph arrow-in">←</span> incoming
-                </div>
-                {incoming.length === 0
-                  ? <span className="relation-empty">nothing points here yet</span>
-                  : groupByRelType(incoming).map(({ relTypeId, edges }) => {
-                      const relColor = graph.relationships?.[relTypeId]?.color
-                      return (
-                        <div
-                          key={relTypeId}
-                          className="relation-group"
-                          style={relColor ? { '--rel-color': relColor } : undefined}
-                        >
-                          <div className="relation-group-label">
-                            {relTypeId ? (getRelTypeInverse(relTypeId) || getRelTypeName(relTypeId)) : 'untyped'}
-                          </div>
-                          <div className="relation-list">
-                            {edges.map(r => (
-                              <div
-                                key={r.sourceNodeId}
-                                className="relation-tag incoming"
-                                onClick={() => onNavigate(r.sourceNodeId)}
-                                onMouseEnter={e => nodePreview.show(r.sourceNodeId, e.currentTarget)}
-                                onMouseLeave={nodePreview.hide}
-                              >
-                                <span className="relation-tag-title">{getNodeTitle(r.sourceNodeId)}</span>
-                                {isDraft && <span className="x" onClick={e => { e.stopPropagation(); nodePreview.hide(); onRemoveDraftIncoming(r.sourceNodeId) }}><span className="app-icon icon-close" /></span>}
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )
-                    })
-                }
-              </div>
-
-            </div>
-
-            <div className="connections-add">
-              <div className="field-label">Add connection</div>
-              <div className="link-row">
-                <div className="direction-toggle" role="group" aria-label="Connection direction">
-                  <button
-                    type="button"
-                    className={connDirection === 'out' ? 'active' : ''}
-                    onClick={() => setConnDirection('out')}
-                    title="From this note to another"
-                  >
-                    <span className="arrow-out">→</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={connDirection === 'in' ? 'active' : ''}
-                    onClick={() => setConnDirection('in')}
-                    title="From another note to this one"
-                  >
-                    <span className="arrow-in">←</span>
-                  </button>
-                </div>
-                {connDirection === 'out' ? (
-                  <>
-                    <span className="link-row-source">{nodeTitle || '(untitled)'}</span>
-                    <SearchSelect
-                      key="out-rel"
-                      value={connRelType}
-                      onChange={setConnRelType}
-                      options={relTypesList.map(r => ({ id: r.id, label: r.name }))}
-                      placeholder="connects to..."
-                    />
-                    <SearchSelect
-                      key="out-target"
-                      value={connTarget}
-                      onChange={setConnTarget}
-                      options={nodesList
-                        .filter(n => n.id !== selectedNodeId && !localRelDict[n.id])
-                        .map(n => ({ id: n.id, label: n.title || '(untitled)' }))}
-                      placeholder="target node..."
-                    />
-                    <button className="btn-outline" onClick={onAddConnection}>Add</button>
-                  </>
-                ) : (
-                  <>
-                    <SearchSelect
-                      key="in-source"
-                      value={connInverseTarget}
-                      onChange={setConnInverseTarget}
-                      options={nodesList
-                        .filter(n => n.id !== selectedNodeId && !incoming.some(r => r.sourceNodeId === n.id))
-                        .map(n => ({ id: n.id, label: n.title || '(untitled)' }))}
-                      placeholder="source node..."
-                    />
-                    <SearchSelect
-                      key="in-rel"
-                      value={connInverseRelType}
-                      onChange={setConnInverseRelType}
-                      options={relTypesList.map(r => ({ id: r.id, label: r.name }))}
-                      placeholder="connects to..."
-                    />
-                    <span className="link-row-source">{nodeTitle || '(untitled)'}</span>
-                    <button className="btn-outline" onClick={onAddInverseConnection}>Add</button>
-                  </>
-                )}
-              </div>
-              {relTypesList.length === 0 && <p className="hint">Create relationship types in Manage Types.</p>}
-            </div>
-          </>
-        )}
-      </div>
-
-      {!isDraft && (
-        <NodeFlashcards
-          graphId={graphId}
-          nodeId={selectedNodeId}
-          onError={onError}
-          onCardsChanged={onCardsChanged}
-          onReview={onReviewNote}
-        />
-      )}
-
-      {!isDraft && (
-        <div className="editor-delete-row">
-          <button className="btn-delete-node" onClick={onDelete}>Delete note</button>
         </div>
       )}
 

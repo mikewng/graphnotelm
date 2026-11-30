@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import { noteGraphApi, noteNodeApi, tagApi, relationshipApi, folderApi, reviewApi } from '../api'
 import { NEW_PER_SESSION, displayConfidence } from '../utils/review'
+import { markGraphOpened } from '../utils/recentGraphs'
 import GraphView, { StudyPathIcon } from '../components/GraphView'
 import NodeSidebar from '../components/NodeSidebar'
 import NodeEditor from '../components/NodeEditor'
@@ -239,6 +240,7 @@ export default function NoteGraphPage() {
   }
 
   useEffect(() => {
+    markGraphOpened(id)
     loadGraph()
     loadReviewSummary()
     noteNodeApi.getPinned(id)
@@ -1378,6 +1380,7 @@ export default function NoteGraphPage() {
               onAddInverseConnection={handleAddInverseConnection}
               onRemoveConnection={handleRemoveConnection}
               onNavigate={navigateTo}
+              onCreateNode={handleCreateNode}
               isPinned={selectedNodeId !== '__draft__' && pinnedNodeIds.has(selectedNodeId)}
               onTogglePin={() => handleTogglePin(selectedNodeId)}
             />
