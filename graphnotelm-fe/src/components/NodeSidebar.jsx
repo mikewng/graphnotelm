@@ -1,5 +1,21 @@
 import { useState, useRef, useEffect, memo } from 'react'
 
+function PanelIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3.5" y="4.5" width="17" height="15" rx="2" /><path d="M9.5 4.5v15" />
+    </svg>
+  )
+}
+
+function Chevron({ open }) {
+  return (
+    <svg className={`folder-chevron${open ? ' open' : ''}`} viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M9 6l6 6-6 6" />
+    </svg>
+  )
+}
+
 const NodeSidebar = memo(function NodeSidebar({
   nodesList,
   tagsList,
@@ -23,6 +39,14 @@ const NodeSidebar = memo(function NodeSidebar({
   const [sortAsc, setSortAsc] = useState(true)
   const [tagsExpanded, setTagsExpanded] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
+  const searchInputRef = useRef(null)
+  const focusSearchRef = useRef(false)
+  useEffect(() => {
+    if (!collapsed && focusSearchRef.current) {
+      focusSearchRef.current = false
+      searchInputRef.current?.focus()
+    }
+  }, [collapsed])
   const [expandedFolders, setExpandedFolders] = useState(() => {
     try {
       const stored = sessionStorage.getItem(sessionKey)
@@ -138,7 +162,7 @@ const NodeSidebar = memo(function NodeSidebar({
         onDragEnd={handleDragEnd}
       >
         <span className="note-dot" style={dotColor ? { background: dotColor } : undefined} />
-        <span className="note-name">{n.title || '(untitled)'}</span>
+        <span className="note-name" title={n.title || undefined}>{n.title || '(untitled)'}</span>
         {pinnedNodeIds.has(n.id) && (
           <span className="pin-indicator" title="Pinned">
             <svg viewBox="0 0 16 16" fill="currentColor" width="11" height="11">
@@ -146,44 +170,83 @@ const NodeSidebar = memo(function NodeSidebar({
             </svg>
           </span>
         )}
-        {connectionCount > 0 && <span className="note-meta">{connectionCount}</span>}
+        {connectionCount > 0 && (
+          <span className="note-meta" title={`${connectionCount} connection${connectionCount === 1 ? '' : 's'}`}>{connectionCount}</span>
+        )}
       </div>
     )
   }
 
+  // Collapsed, the sidebar stays on screen as a slim rail of its main actions.
   if (collapsed) {
     return (
-      <button
-        className="sidebar-expand-btn"
-        onClick={() => setCollapsed(false)}
-        title="Expand sidebar"
-      >›</button>
+      <nav className="sidebar-rail" aria-label="Notes (sidebar hidden)">
+        <button className="sidebar-icon-btn" onClick={() => setCollapsed(false)} title="Show sidebar" aria-label="Show sidebar">
+          <PanelIcon />
+        </button>
+        <button className="sidebar-rail-new" onClick={onCreateNode} title="New note" aria-label="New note">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
+        </button>
+        <button
+          className="sidebar-icon-btn"
+          onClick={() => { focusSearchRef.current = true; setCollapsed(false) }}
+          title="Search notes"
+          aria-label="Search notes"
+        >
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
+        </button>
+      </nav>
     )
   }
+
+  const noteCount = nodesList.filter(n => n.id !== '__draft__').length
 
   return (
     <>
       <div className="sidebar">
         <div className="sidebar-header">
-          <span>Notes</span>
-          <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-            <button className="btn-ghost" onClick={onCreateFolder}>+ Folder</button>
-            <button onClick={onCreateNode}>+ Note</button>
+          <span className="sidebar-title">Notes <span className="sidebar-count">{noteCount}</span></span>
+          <div className="sidebar-header-actions">
+            <button className="sidebar-icon-btn" onClick={onCreateFolder} title="New folder" aria-label="New folder">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M3.5 7.5a2 2 0 012-2h3.8l2 2h7.2a2 2 0 012 2v7a2 2 0 01-2 2h-13a2 2 0 01-2-2z" /><path d="M12 10.5v5M9.5 13h5" />
+              </svg>
+            </button>
+            <button className="sidebar-icon-btn" onClick={() => setCollapsed(true)} title="Hide sidebar" aria-label="Hide sidebar">
+              <PanelIcon />
+            </button>
           </div>
         </div>
+        <div className="sidebar-new">
+          <button className="sidebar-new-btn" onClick={onCreateNode}>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
+            New note
+          </button>
+        </div>
         <div className="sidebar-search">
-          <input
-            type="text"
-            placeholder="Search nodes..."
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-          />
+          <label className="sidebar-search-field">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
+            <input
+              ref={searchInputRef}
+              type="text"
+              placeholder="Search notes"
+              aria-label="Search notes by title"
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Escape') setSearch('') }}
+            />
+          </label>
           <button
-            className="sidebar-sort-btn"
+            className="sidebar-icon-btn"
             onClick={() => setSortAsc(v => !v)}
-            title={sortAsc ? 'Sorted A→Z' : 'Sorted Z→A'}
+            title={sortAsc ? 'Sorted A→Z (click for Z→A)' : 'Sorted Z→A (click for A→Z)'}
+            aria-label={sortAsc ? 'Sorted A to Z' : 'Sorted Z to A'}
           >
-            {sortAsc ? 'A↑' : 'Z↓'}
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              {sortAsc
+                ? <><path d="M7 4v16M3.5 16.5L7 20l3.5-3.5" /><path d="M14 6h6M14 12h4.5M14 18h3" /></>
+                : <><path d="M7 20V4M3.5 7.5L7 4l3.5 3.5" /><path d="M14 6h3M14 12h4.5M14 18h6" /></>}
+            </svg>
           </button>
         </div>
         <div className="sidebar-tag-filter">
@@ -214,7 +277,8 @@ const NodeSidebar = memo(function NodeSidebar({
           {foldersList.map(folder => {
             const nodes = nodesByFolder[folder.id] || []
             if (search && nodes.length === 0) return null
-            const isCollapsed = !expandedFolders.has(folder.id)
+            // While searching, folders open so their matches are visible.
+            const isCollapsed = !search && !expandedFolders.has(folder.id)
             const isDragOver = dragOverTarget === folder.id
             return (
               <div
@@ -228,6 +292,7 @@ const NodeSidebar = memo(function NodeSidebar({
                   className="folder-header"
                   onClick={() => toggleFolder(folder.id)}
                 >
+                  <Chevron open={!isCollapsed} />
                   <svg
                     className="folder-icon"
                     viewBox="0 0 16 16"
@@ -239,7 +304,6 @@ const NodeSidebar = memo(function NodeSidebar({
                   </svg>
                   <span className="folder-name">{folder.name}</span>
                   <span className="folder-count">{nodes.length}</span>
-                  <span className={`folder-chevron${isCollapsed ? '' : ' open'}`}>›</span>
                   <div className="folder-actions" onClick={e => e.stopPropagation()}>
                     <button
                       className="folder-action-btn"
@@ -282,6 +346,7 @@ const NodeSidebar = memo(function NodeSidebar({
                 className="folder-header"
                 onClick={() => toggleFolder('__unfiled__')}
               >
+                <Chevron open={!!search || expandedFolders.has('__unfiled__')} />
                 <svg
                   className="folder-icon folder-icon--unfiled"
                   viewBox="0 0 16 16"
@@ -292,18 +357,11 @@ const NodeSidebar = memo(function NodeSidebar({
                 </svg>
                 <span className="folder-name">Unfiled</span>
                 <span className="folder-count">{unfiledNodes.length}</span>
-                <span className={`folder-chevron${expandedFolders.has('__unfiled__') ? ' open' : ''}`}>›</span>
               </div>
             )}
-            {(foldersList.length === 0 || expandedFolders.has('__unfiled__')) && unfiledNodes.map(renderNodeItem)}
+            {(foldersList.length === 0 || search || expandedFolders.has('__unfiled__')) && unfiledNodes.map(renderNodeItem)}
           </div>
         </div>
-
-        <button
-          className="sidebar-collapse-btn"
-          onClick={() => setCollapsed(true)}
-          title="Collapse sidebar"
-        >‹</button>
       </div>
 
       {contextMenu && (

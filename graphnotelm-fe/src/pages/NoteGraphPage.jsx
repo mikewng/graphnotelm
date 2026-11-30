@@ -405,13 +405,15 @@ export default function NoteGraphPage() {
     loadReviewSummary()
   }
 
-  // Header toggles: open a full-width view, or go back to the editor if it's already showing.
-  function toggleMainView(view) {
+  // The header's view switcher: Notes (the editor), Table, Flashcards or Review.
+  function selectMainView(view) {
+    if (view === mainView) return
+    if (view === 'review') { startReview(); return }
     if (mainView === 'review') {
       setReviewSession(null)
       loadReviewSummary()
     }
-    setMainView(v => v === view ? 'editor' : view)
+    setMainView(view)
   }
 
   function openNoteFromList(nodeId) {
@@ -1146,16 +1148,24 @@ export default function NoteGraphPage() {
       />
 
       <header className="graph-page-header">
-        <div className="header-actions header-left">
-          <button className="btn-ghost header-back" onClick={() => navigate('/')} title="Back to notegraphs">
-            ←<span className="btn-label"> Back</span>
+        <div className="header-left">
+          <button className="gp-home" onClick={() => navigate('/')} title="All notegraphs" aria-label="Back to all notegraphs">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M15 6l-6 6 6 6" />
+            </svg>
+            <span className="gp-home-label">Notegraphs</span>
           </button>
+          <span className="gp-crumb-sep" aria-hidden="true">/</span>
+          <h2 className="header-title" title={graphName || 'Notegraph'}>
+            {graphName || 'Notegraph'}
+          </h2>
           <div className="nav-btns">
             <button
               className="nav-btn"
               disabled={historyIdx <= 0}
               onClick={navBack}
-              title="Go back (Ctrl+[)"
+              title="Previous note (Ctrl+[)"
+              aria-label="Previous note"
             >
               <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M9 11L5 7l4-4"/>
@@ -1165,74 +1175,65 @@ export default function NoteGraphPage() {
               className="nav-btn"
               disabled={historyIdx >= nodeHistory.length - 1}
               onClick={navForward}
-              title="Go forward (Ctrl+])"
+              title="Next note (Ctrl+])"
+              aria-label="Next note"
             >
               <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M5 11l4-4-4-4"/>
               </svg>
             </button>
           </div>
-          <h2 className="header-title" title={graphName || 'Notegraph'}>
-            {graphName || 'Notegraph'}
-          </h2>
         </div>
-        {/* Labels collapse as the window narrows (see .graph-page-header in the CSS): the
-            header-secondary actions move into the ⋯ menu, then only icons remain. */}
-        <div className="header-actions header-right">
-          <button className="btn-icon-header" onClick={() => setShowNodeSearch(true)} title="Search note content">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" style={{ width: 13, height: 13, flexShrink: 0 }}>
-              <circle cx="6.5" cy="6.5" r="4.5" /><line x1="10.5" y1="10.5" x2="14" y2="14" />
+
+        {/* The main views of this notegraph. The graph is an overlay, so it's an action on the right. */}
+        <div className="gp-views" role="tablist" aria-label="View">
+          <button role="tab" aria-selected={mainView === 'editor'} className={mainView === 'editor' ? 'is-active' : ''} onClick={() => selectMainView('editor')} title="Notes">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <rect x="5.5" y="3.5" width="13" height="17" rx="1.5" /><path d="M8.5 8h7M8.5 11.5h7M8.5 15h4" />
             </svg>
-            <span className="btn-label">Search<span className="btn-label-extra"> Note Content</span></span>
+            <span className="btn-label">Notes</span>
           </button>
-          <button className="btn-icon-header header-secondary" onClick={() => setShowExtract(true)} title="Extract note">
-            <ExtractIcon />
-            <span className="btn-label">Extract Note</span>
-          </button>
-          <button className="btn-icon-header header-secondary" onClick={handleExport} title="Export JSON">
-            <span className="app-icon icon-export" /><span className="btn-label">Export JSON</span>
-          </button>
-          <button
-            className={`btn-icon-header${mainView === 'table' ? ' btn-icon-header--active' : ''}`}
-            onClick={() => toggleMainView('table')}
-            title="Table view"
-          >
-            <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ width: 13, height: 13, flexShrink: 0 }}>
+          <button role="tab" aria-selected={mainView === 'table'} className={mainView === 'table' ? 'is-active' : ''} onClick={() => selectMainView('table')} title="Table">
+            <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <rect x="1" y="1" width="12" height="12" rx="1" />
               <line x1="1" y1="5" x2="13" y2="5" /><line x1="1" y1="9" x2="13" y2="9" /><line x1="5.5" y1="1" x2="5.5" y2="13" />
             </svg>
-            <span className="btn-label">Table View</span>
+            <span className="btn-label">Table</span>
           </button>
-          <button className="btn-icon-header header-secondary" onClick={() => setShowManageTypes(true)} title="Manage types">
-            <span className="app-icon icon-gear" /><span className="btn-label">Manage Types</span>
-          </button>
-          <button className="btn-icon-header" onClick={() => setShowGraph(true)} title="Graph view">
-            <span className="app-icon icon-graph" /><span className="btn-label">Graph View</span>
-          </button>
-          <button
-            className={`btn-icon-header${mainView === 'flashcards' ? ' btn-icon-header--active' : ''}`}
-            onClick={() => toggleMainView('flashcards')}
-            title="Flashcards"
-          >
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ width: 13, height: 13, flexShrink: 0 }}>
+          <button role="tab" aria-selected={mainView === 'flashcards'} className={mainView === 'flashcards' ? 'is-active' : ''} onClick={() => selectMainView('flashcards')} title="Flashcards">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" /><line x1="4.5" y1="6" x2="11.5" y2="6" /><line x1="4.5" y1="9.5" x2="9" y2="9.5" />
             </svg>
             <span className="btn-label">Flashcards</span>
           </button>
           <button
-            className={`btn-icon-header${mainView === 'review' ? ' btn-icon-header--active' : ''}`}
-            onClick={() => mainView === 'review' ? closeReview() : startReview()}
+            role="tab"
+            aria-selected={mainView === 'review'}
+            className={mainView === 'review' ? 'is-active' : ''}
+            onClick={() => selectMainView('review')}
             title={reviewSummary
-              ? `${reviewSummary.dueCount} due · ${reviewSummary.newCount} new`
+              ? `Review — ${reviewSummary.dueCount} due · ${reviewSummary.newCount} new`
               : 'Review notes with flashcards'}
           >
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ width: 13, height: 13, flexShrink: 0 }}>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <rect x="2" y="4" width="10" height="9" rx="1.5" /><path d="M5 2h8.5A1.5 1.5 0 0115 3.5V11" />
             </svg>
             <span className="btn-label">Review</span>
             {reviewSummary && reviewSummary.dueCount + reviewSummary.newCount > 0 && (
               <span className="review-count-badge">{reviewSummary.dueCount + reviewSummary.newCount}</span>
             )}
+          </button>
+        </div>
+
+        <div className="header-right">
+          <button className="btn-icon-header" onClick={() => setShowNodeSearch(true)} title="Search note content">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" style={{ width: 15, height: 15, flexShrink: 0 }}>
+              <circle cx="6.5" cy="6.5" r="4.5" /><line x1="10.5" y1="10.5" x2="14" y2="14" />
+            </svg>
+            <span className="btn-label">Search</span>
+          </button>
+          <button className="btn-icon-header" onClick={() => setShowGraph(true)} title="Graph view">
+            <span className="app-icon icon-graph" /><span className="btn-label">Graph</span>
           </button>
           <button
             className={`btn-icon-header${showStudyPath ? ' btn-icon-header--active' : ''}`}
@@ -1247,7 +1248,7 @@ export default function NoteGraphPage() {
             onClick={toggleChat}
             title="Assistant (Ctrl+/)"
           >
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ width: 13, height: 13, flexShrink: 0 }}>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ width: 15, height: 15, flexShrink: 0 }}>
               <path d="M2.5 4L13.5 4A1 1 0 0114.5 5L14.5 11A1 1 0 0113.5 12L6 12L3.5 14L3.5 12A1 1 0 012.5 11Z" />
               <line x1="5.5" y1="7" x2="5.5" y2="7.01" /><line x1="8" y1="7" x2="8" y2="7.01" /><line x1="10.5" y1="7" x2="10.5" y2="7.01" />
             </svg>
@@ -1255,26 +1256,28 @@ export default function NoteGraphPage() {
           </button>
           <div className="header-more" ref={headerMenuRef}>
             <button
-              className={`btn-icon-header${showHeaderMenu ? ' btn-icon-header--active' : ''}`}
+              className={`btn-icon-header gp-more${showHeaderMenu ? ' btn-icon-header--active' : ''}`}
               onClick={() => setShowHeaderMenu(v => !v)}
               title="More actions"
+              aria-label="More actions"
               aria-haspopup="menu"
               aria-expanded={showHeaderMenu}
             >
-              <svg viewBox="0 0 16 16" fill="currentColor" style={{ width: 13, height: 13, flexShrink: 0 }}>
+              <svg viewBox="0 0 16 16" fill="currentColor" style={{ width: 15, height: 15, flexShrink: 0 }}>
                 <circle cx="3" cy="8" r="1.4" /><circle cx="8" cy="8" r="1.4" /><circle cx="13" cy="8" r="1.4" />
               </svg>
             </button>
             {showHeaderMenu && (
               <div className="header-more-menu" role="menu">
                 <button role="menuitem" onClick={() => { setShowHeaderMenu(false); setShowExtract(true) }}>
-                  <ExtractIcon />Extract Note
-                </button>
-                <button role="menuitem" onClick={() => { setShowHeaderMenu(false); handleExport() }}>
-                  <span className="app-icon icon-export" />Export JSON
+                  <ExtractIcon />Extract note with AI
                 </button>
                 <button role="menuitem" onClick={() => { setShowHeaderMenu(false); setShowManageTypes(true) }}>
-                  <span className="app-icon icon-gear" />Manage Types
+                  <span className="app-icon icon-gear" />Manage tags &amp; relationships
+                </button>
+                <div className="header-more-sep" />
+                <button role="menuitem" onClick={() => { setShowHeaderMenu(false); handleExport() }}>
+                  <span className="app-icon icon-export" />Export as JSON
                 </button>
               </div>
             )}
@@ -1334,7 +1337,9 @@ export default function NoteGraphPage() {
               nodesList={nodesList}
               tagsList={tagsList}
               tagDefs={graph.tags || {}}
+              folderDefs={graph.folders || {}}
               pinnedNodeIds={pinnedNodeIds}
+              onOpenNote={openNoteFromList}
               onAddTagToNodes={handleAddTagToNodes}
               onRemoveTagFromNodes={handleRemoveTagFromNodes}
               onSetPinnedMany={handleSetPinnedMany}

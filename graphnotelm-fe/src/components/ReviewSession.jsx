@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { flashcardApi, noteNodeApi, reviewApi } from '../api'
 import { GRADES, NEW_PER_SESSION, formatDue, noteToPlainText, pickCard } from '../utils/review'
+import './StudyViews.css'
+
+// What each grade means, shown under its button.
+const GRADE_HINTS = { 1: 'Forgot it', 2: 'Struggled', 3: 'Remembered', 4: 'Too easy' }
 
 // The review screen, shown in place of the note editor or table view. It's remounted for each
 // session, so its state starts fresh. `single` ({ id, title }) reviews just that note; otherwise
@@ -98,25 +102,36 @@ export default function ReviewSession({ graphId, single = null, onClose, onRevie
     if (loadError) return <p className="review-error">{loadError}</p>
     if (total === 0) {
       return (
-        <p className="review-empty">
-          Nothing is due. Notes join the queue once they have flashcards, and any note can be
-          reviewed from its editor.
-        </p>
+        <div className="view-empty">
+          <div className="view-empty-art" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+          </div>
+          <p className="view-empty-title">You're all caught up</p>
+          <p>
+            Nothing is due. Notes join the queue once they have flashcards, and any note can be
+            reviewed from its editor.
+          </p>
+          <button className="view-primary" onClick={onClose}>Back to notes</button>
+        </div>
       )
     }
     if (done) {
       return (
         <div className="review-done">
-          <p className="review-done-title">Session complete — {reviewed} review{reviewed === 1 ? '' : 's'}</p>
+          <div className="view-empty-art review-done-art" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+          </div>
+          <p className="review-done-title">Session complete</p>
+          <p className="review-done-sub">{reviewed} review{reviewed === 1 ? '' : 's'} done. Your notes' confidence has been updated.</p>
           <div className="review-tally">
             {GRADES.map(g => (
               <span key={g.value} className={`review-tally-item review-grade--${g.label.toLowerCase()}`}>
-                {g.label} · {tally[g.value] || 0}
+                <strong>{tally[g.value] || 0}</strong> {g.label}
               </span>
             ))}
           </div>
           <div className="review-actions">
-            <button className="review-primary" onClick={onClose}>Back to notes</button>
+            <button className="view-primary" onClick={onClose}>Back to notes</button>
           </div>
         </div>
       )
@@ -132,6 +147,7 @@ export default function ReviewSession({ graphId, single = null, onClose, onRevie
           <div className="review-front">{card ? card.front : 'What do you remember about this note?'}</div>
           {revealed && (
             <div className="review-back">
+              <span className="review-back-label">Answer</span>
               {card ? card.back : noteText === null ? 'Loading note…' : (noteText || 'This note is empty.')}
             </div>
           )}
@@ -145,14 +161,15 @@ export default function ReviewSession({ graphId, single = null, onClose, onRevie
                 onClick={() => grade(g.value)}
                 disabled={submitting}
               >
-                {g.label}<kbd>{g.key}</kbd>
+                <span className="review-grade-label">{g.label}<kbd>{g.key}</kbd></span>
+                <span className="review-grade-hint">{GRADE_HINTS[g.value]}</span>
               </button>
             ))}
           </div>
         ) : (
           <div className="review-actions">
             <span className="review-hint"><kbd>Space</kbd> to reveal · <kbd>1</kbd>–<kbd>4</kbd> to grade · <kbd>Esc</kbd> to leave</span>
-            <button className="review-primary" onClick={() => setRevealed(true)}>Show answer</button>
+            <button className="view-primary" onClick={() => setRevealed(true)}>Show answer</button>
           </div>
         )}
       </>
@@ -162,10 +179,18 @@ export default function ReviewSession({ graphId, single = null, onClose, onRevie
   return (
     <div className="review-screen" ref={screenRef} tabIndex={-1} onKeyDown={onKeyDown} aria-label="Review session">
       <div className="review-toolbar">
-        <span className="review-title">{single ? `Review · ${single.title || '(untitled)'}` : 'Review'}</span>
-        {queue && total > 0 && !done && <span className="review-progress">{index + 1} / {total}</span>}
-        <button className="btn-ghost review-exit" onClick={onClose}>Exit review</button>
+        <div className="view-heading">
+          <h1>{single ? 'Review this note' : 'Review'}</h1>
+          <p>{single ? (single.title || '(untitled)') : 'Due notes and new cards'}</p>
+        </div>
+        {queue && total > 0 && !done && <span className="review-progress">Card {Math.min(index + 1, total)} of {total}</span>}
+        <button className="vt-btn review-exit" onClick={onClose}>Exit review</button>
       </div>
+      {queue && total > 0 && (
+        <div className="review-progressbar" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={Math.min(index, total)}>
+          <span style={{ width: `${(Math.min(index, total) / total) * 100}%` }} />
+        </div>
+      )}
       <div className="review-stage">
         {last && !done && (
           <p className="review-last">“{last.title || '(untitled)'}” — next review {formatDue(last.dueAt)}</p>
