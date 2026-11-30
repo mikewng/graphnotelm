@@ -15,6 +15,49 @@ const COMPACT_R = 5
 const COMPACT_R_MAX = 14
 const COMPACT_R_GROWTH = 1.8
 const COMPACT_LINK_DISTANCE = 80
+// Labels are drawn at a constant on-screen size (see --gk in the CSS) and the
+// ones that would overlap are hidden, most-connected notes winning.
+const LABEL_FONT = '500 12px Inter, system-ui, sans-serif'
+const LABEL_MAX_CHARS = 26
+const LABEL_GAP = 5            // graph px between a node and its label
+const CONFIDENCE_MIN_R = 11    // smaller nodes are too small to show their confidence number
+const MAX_EDGE_LABELS = 8      // hovering a busier note names its relationships in the info card instead
+const LEGEND_OPEN_KEY = 'graphnotelm:graphLegendOpen'
+const DENSE_EDGE_COUNT = 250   // above this, edges rest fainter so the graph doesn't turn to mush
+
+// A halo ring behind a node: the selection ring, or the keyboard focus ring.
+function addRing(nodeEl, className) {
+  const sel = d3.select(nodeEl)
+  if (!sel.select(`.${className}`).empty()) return
+  sel.insert('circle', ':first-child')
+    .attr('class', className)
+    .attr('r', d => d._r + 5)
+}
+
+function labelText(title) {
+  const t = title || '(untitled)'
+  return t.length > LABEL_MAX_CHARS ? t.slice(0, LABEL_MAX_CHARS - 1) + '…' : t
+}
+
+function confidenceText(d) {
+  if (d._r < CONFIDENCE_MIN_R) return ''
+  const rate = displayConfidence(d)
+  return (rate != null && rate > 0) ? Math.round(rate * 10) / 10 : ''
+}
+
+// Label widths, measured once per distinct text with a canvas (no layout reflow).
+const labelWidthCache = new Map()
+let measureCtx = null
+function measureLabel(text) {
+  let w = labelWidthCache.get(text)
+  if (w != null) return w
+  measureCtx ??= document.createElement('canvas').getContext('2d')
+  measureCtx.font = LABEL_FONT
+  w = measureCtx.measureText(text).width
+  if (labelWidthCache.size > 5000) labelWidthCache.clear()
+  labelWidthCache.set(text, w)
+  return w
+}
 // Default layout forces. With clusters no longer squeezed toward a point (see
 // forceComponentCenter), stiffer links and a gentler push keep edges near the
 // link distance. The push scales with the link distance squared, so changing a
@@ -57,9 +100,20 @@ const GraphView = forwardRef(function GraphView({
   const [egoHops, setEgoHops] = useState(1)
   const [searchQuery, setSearchQuery] = useState('')
   const [tagDropdownOpen, setTagDropdownOpen] = useState(false)
-  const [legendOpen, setLegendOpen] = useState(false)
+  const [legendOpen, setLegendOpen] = useState(() => localStorage.getItem(LEGEND_OPEN_KEY) !== 'false')
   const [compactMode, setCompactMode] = useState(false)
+  const [searchMatchCount, setSearchMatchCount] = useState(0)
   const tagDropdownRef = useRef(null)
+  const fitViewRef = useRef(null)                          // animates the zoom to fit the whole graph
+  const selectedIdRef = useRef(selectedNodeId)             // read by hover handlers bound at rebuild time
+  selectedIdRef.current = selectedNodeId
+
+  function toggleLegend() {
+    setLegendOpen(v => {
+      localStorage.setItem(LEGEND_OPEN_KEY, String(!v))
+      return !v
+    })
+  }
 
   // ── Context menu + pending relationship ───────────────────────────────────
   const [contextMenu, setContextMenu] = useState(null)   // { x, y, nodeId }
@@ -215,7 +269,7 @@ const GraphView = forwardRef(function GraphView({
     // single edge keeps index 0 of 1 → drawn perfectly straight.
     const pairGroups = {}
     linkData.forEach(l => {
-      const key = [l.source, l.target].sort().join(' ')
+      const key = [l.source, l.target].sort().join('\0')
       ;(pairGroups[key] ||= []).push(l)
     })
     Object.values(pairGroups).forEach(group => {
@@ -239,13 +293,16 @@ const GraphView = forwardRef(function GraphView({
       n._r = Math.min(maxR, baseR + growthR * Math.sqrt(extra))
     })
 
-    // Outgoing-edge map built once for the hover-highlight BFS (was previously
-    // rebuilt from linkData on every mouseover).
-    const hoverOutEdges = {}
+    // Direct neighbours in both directions, built once for hover highlighting:
+    // hovering a note lights up what it links to and what links to it.
+    const neighbors = new Map()
     linkData.forEach(l => {
       const src = l.source?.id ?? l.source
       const tgt = l.target?.id ?? l.target
-      ;(hoverOutEdges[src] ||= []).push(tgt)
+      if (!neighbors.has(src)) neighbors.set(src, new Set())
+      if (!neighbors.has(tgt)) neighbors.set(tgt, new Set())
+      neighbors.get(src).add(tgt)
+      neighbors.get(tgt).add(src)
     })
 
     const padding = 90
@@ -380,10 +437,29 @@ const GraphView = forwardRef(function GraphView({
       .attr('d', 'M0,-3L7,0L0,3')
       .attr('fill', 'currentColor')
 
+    svg.classed('is-dense', linkData.length > DENSE_EDGE_COUNT)
+
     const g = svg.append('g')
-    const zoomBehavior = d3.zoom().scaleExtent([0.2, 3]).on('zoom', e => g.attr('transform', e.transform))
+    // Zooming only moves the layer, as before, so a gesture costs nothing extra.
+    // Once it pauses, labels are resized to a readable on-screen size (--gk) and
+    // the ones that would overlap are hidden. Resizing every frame instead would
+    // re-lay-out every label on every frame.
+    let declutterTimer = 0
+    let firstLabelsFrame = 0
+    const zoomBehavior = d3.zoom().scaleExtent([0.2, 4]).on('zoom', e => {
+      g.attr('transform', e.transform)
+      clearTimeout(declutterTimer)
+      declutterTimer = setTimeout(settleLabels, 250)   // once zooming has actually stopped
+    })
     zoomBehaviorRef.current = zoomBehavior
     svg.call(zoomBehavior)
+    function settleLabels() {
+      // Label size moves in ~15% steps, so small zoom changes don't re-lay-out every label.
+      const k = d3.zoomTransform(svgEl).k
+      const step = Math.pow(1.15, Math.round(Math.log(k) / Math.log(1.15))).toFixed(3)
+      if (step !== svgEl.style.getPropertyValue('--gk')) svgEl.style.setProperty('--gk', step)
+      declutterLabels()
+    }
 
     if (zoomTransformRef.current) {
       svg.call(zoomBehavior.transform, zoomTransformRef.current)
@@ -502,32 +578,139 @@ const GraphView = forwardRef(function GraphView({
         setContextMenu({ x: event.clientX, y: event.clientY, nodeId: null, edgeData: { sourceId: src, targetId: tgt, relationshipId: d.relationshipId } })
       })
 
+    // Info card for the hovered or focused note. Built with .text(), never HTML,
+    // since titles and tag names are user content.
+    const card = d3.select(svgEl.parentElement)
+      .selectAll('.graph-hovercard').data([null])
+      .join('div').attr('class', 'graph-hovercard').attr('role', 'status')
+    function showCard(d) {
+      const t = d3.zoomTransform(svgEl)
+      const [sx, sy] = t.apply([d.x, d.y])
+      const nb = neighbors.get(d.id)
+      const rate = displayConfidence(d)
+      card.selectAll('*').remove()
+      card.append('div').attr('class', 'ghc-title').text(d.title || '(untitled)')
+      const tagIds = d.tags || []
+      if (tagIds.length) {
+        const tagRow = card.append('div').attr('class', 'ghc-tags')
+        tagIds.forEach(id => {
+          const tag = tagDefs[id]
+          if (!tag) return
+          tagRow.append('span').attr('class', 'ghc-tag')
+            .style('color', tag.color || null).style('border-color', tag.color || null)
+            .text(tag.name)
+        })
+      }
+      const meta = card.append('div').attr('class', 'ghc-meta')
+      meta.append('span').text(`${nb?.size || 0} connected note${nb?.size === 1 ? '' : 's'}`)
+      if (rate != null && rate > 0) meta.append('span').text(`Confidence ${Math.round(rate * 10) / 10}`)
+      if (pinnedNodeIds.has(d.id)) meta.append('span').text('Pinned')
+      // How it's linked, most common relationship first
+      const relCounts = new Map()
+      for (const { datum } of edgesOf.get(d.id) || []) {
+        const name = relDefs[datum.relationshipId]?.name || 'linked'
+        relCounts.set(name, (relCounts.get(name) || 0) + 1)
+      }
+      if (relCounts.size) {
+        const parts = [...relCounts].sort((a, b) => b[1] - a[1]).slice(0, 3)
+          .map(([name, n]) => (n > 1 ? `${name} ×${n}` : name))
+        card.append('div').attr('class', 'ghc-rels').text(parts.join(' · ') + (relCounts.size > 3 ? ' · …' : ''))
+      }
+      card.append('div').attr('class', 'ghc-hint').text(splitModeRef.current
+        ? 'Click to edit beside the graph'
+        : 'Click to select · Double-click to open')
+      // Beside the note, past its label so the title stays readable.
+      const viewW = svgEl.clientWidth
+      const r = d._r * t.k
+      const labelW = compactMode ? 0 : LABEL_GAP * t.k + measureLabel(labelText(d.title)) + 6
+      const left = sx + r + labelW + 12 + 260 > viewW ? Math.max(8, sx - r - 12 - 260) : sx + r + labelW + 12
+      card.style('left', `${left}px`).style('top', `${Math.max(8, sy - 18)}px`).classed('is-visible', true)
+    }
+    const hideCard = () => card.classed('is-visible', false)
+
+    // Lights up a note, its direct neighbours and the edges between them, and
+    // names each of those relationships along its edge. Only those elements are
+    // touched: one class on the svg dims everything else through CSS, so a hover
+    // costs the same on a 50-note graph as on a 1000-note one.
+    const nodeEls = new Map()      // note id → its <g>, filled once the nodes exist
+    const edgesOf = new Map()      // note id → [{ datum, el }] for each edge touching it
+    let litEls = []
+    function highlight(d) {
+      unlight()
+      const light = (el, ...classes) => { if (el) { el.classList.add('lit', ...classes); litEls.push(el) } }
+      light(nodeEls.get(d.id), 'focused')
+      for (const id of neighbors.get(d.id) || []) light(nodeEls.get(id), 'neighbor')
+      const incident = edgesOf.get(d.id) || []
+      incident.forEach(e => light(e.el))
+      svgEl.classList.add('is-hovering')
+      // Busy notes would bury their edges in labels; the info card summarises those instead.
+      if (!compactMode && incident.length <= MAX_EDGE_LABELS) {
+        edgeLabelLayer.selectAll('text')
+          .data(incident.map(e => e.datum).filter(l => relDefs[l.relationshipId]?.name))
+          .join('text')
+          .attr('class', 'graph-edge-label')
+          .attr('x', l => l._mx).attr('y', l => l._my)
+          .style('fill', l => relDefs[l.relationshipId]?.color || null)
+          .text(l => relDefs[l.relationshipId].name)
+      }
+      showCard(d)
+    }
+    function unlight() {
+      for (const el of litEls) el.classList.remove('lit', 'focused', 'neighbor')
+      litEls = []
+      svgEl.classList.remove('is-hovering')
+    }
+    function clearHighlight() {
+      unlight()
+      edgeLabelLayer.selectAll('text').remove()
+      hideCard()
+    }
+
+    // Click: select (or, while adding a relationship, pick the target).
+    function activate(d) {
+      const pr = pendingRelRef.current
+      if (pr) {
+        if (d.id !== pr.sourceNodeId) {
+          onEditAddRelationship?.(pr.sourceNodeId, d.id, pr.relTypeId)
+          setPendingRel(null)
+        }
+      } else if (splitDragging.current) {
+        // ignore clicks during resize
+      } else if (splitModeRef.current) {
+        onSelectNodeSplit?.(d)
+      } else {
+        onHighlightNode?.(d)
+      }
+    }
+
     const node = g.append('g')
       .selectAll('g')
       .data(nodeData)
       .join('g')
       .attr('class', d => 'graph-node' + (d.id === selectedNodeId ? ' selected' : ''))
+      // Keyboard and screen reader access: Tab moves between notes, Enter opens, Space selects.
+      .attr('tabindex', 0)
+      .attr('role', 'button')
+      .attr('aria-label', d => {
+        const nb = neighbors.get(d.id)?.size || 0
+        const tagNames = (d.tags || []).map(id => tagDefs[id]?.name).filter(Boolean)
+        d._ariaSuffix = `${tagNames.length ? `, tagged ${tagNames.join(', ')}` : ''}, ${nb} connection${nb === 1 ? '' : 's'}`
+        return (d.title || 'Untitled note') + d._ariaSuffix
+      })
       .call(
         d3.drag()
-          .on('start', (event, d) => { settleNow(); if (!event.active) simulation.alphaTarget(0.3).restart(); d.fx = d.x; d.fy = d.y })
+          .on('start', (event, d) => { settleNow(); hideCard(); if (!event.active) simulation.alphaTarget(0.3).restart(); d.fx = d.x; d.fy = d.y })
           .on('drag', (event, d) => { d.fx = event.x; d.fy = event.y })
-          .on('end', (event, d) => { if (!event.active) simulation.alphaTarget(0); d.fx = null; d.fy = null })
+          .on('end', (event, d) => {
+            if (!event.active) simulation.alphaTarget(0)
+            d.fx = null; d.fy = null
+            clearTimeout(declutterTimer)
+            declutterTimer = setTimeout(declutterLabels, 400)
+          })
       )
       .on('click', (event, d) => {
         if (event.defaultPrevented) return
-        const pr = pendingRelRef.current
-        if (pr) {
-          if (d.id !== pr.sourceNodeId) {
-            onEditAddRelationship?.(pr.sourceNodeId, d.id, pr.relTypeId)
-            setPendingRel(null)
-          }
-        } else if (splitDragging.current) {
-          // ignore clicks during resize
-        } else if (splitModeRef.current) {
-          onSelectNodeSplit?.(d)
-        } else {
-          onHighlightNode?.(d)
-        }
+        activate(d)
       })
       .on('dblclick', (event, d) => {
         if (event.defaultPrevented) return
@@ -537,47 +720,58 @@ const GraphView = forwardRef(function GraphView({
       .on('contextmenu', (event, d) => {
         event.preventDefault()
         event.stopPropagation()
+        hideCard()
         setContextMenu({ x: event.clientX, y: event.clientY, nodeId: d.id })
       })
       .on('mouseover', (event, d) => {
-        if (compactMode) {
-          tooltip.text(d.title || '(untitled)')
-            .style('left', (event.offsetX + 12) + 'px')
-            .style('top', (event.offsetY - 8) + 'px')
-            .style('opacity', '1')
-        }
-        d._hoverTimer = setTimeout(() => {
-          const connected = new Set([d.id])
-          const queue = [d.id]
-          while (queue.length > 0) {
-            const current = queue.shift()
-            for (const tgt of (hoverOutEdges[current] || [])) {
-              if (!connected.has(tgt)) { connected.add(tgt); queue.push(tgt) }
-            }
-          }
-          node.classed('dimmed', n => !connected.has(n.id) && n.id !== selectedNodeId)
-            .classed('focused', n => n.id === d.id)
-          const reached = l => {
-            const src = typeof l.source === 'object' ? l.source.id : l.source
-            const tgt = typeof l.target === 'object' ? l.target.id : l.target
-            return connected.has(src) && connected.has(tgt)
-          }
-          link.classed('dimmed', l => !reached(l)).classed('highlighted', reached)
-        }, 100)
-      })
-      .on('mousemove', event => {
-        if (compactMode) {
-          tooltip.style('left', (event.offsetX + 12) + 'px').style('top', (event.offsetY - 8) + 'px')
-        }
+        clearTimeout(d._hoverTimer)
+        d._hoverTimer = setTimeout(() => highlight(d), 90)
       })
       .on('mouseout', (event, d) => {
         clearTimeout(d._hoverTimer)
-        if (compactMode) tooltip.style('opacity', '0')
-        node.classed('dimmed', false).classed('focused', false)
-        link.classed('dimmed', false).classed('highlighted', false)
+        clearHighlight()
+      })
+      .on('focus', (event, d) => {
+        // Only keyboard focus gets the dashed ring; a mouse click focuses too, but it doesn't need one.
+        if (event.currentTarget.matches(':focus-visible')) addRing(event.currentTarget, 'graph-node-focusring')
+        highlight(d)
+      })
+      .on('blur', event => {
+        d3.select(event.currentTarget).select('.graph-node-focusring').remove()
+        clearHighlight()
+      })
+      .on('keydown', (event, d) => {
+        if (event.key === 'Enter') {
+          event.preventDefault()
+          onSelectNode(d)
+        } else if (event.key === ' ') {
+          event.preventDefault()
+          activate(d)
+        } else if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+          event.preventDefault()
+          const rect = event.currentTarget.getBoundingClientRect()
+          setContextMenu({ x: rect.right, y: rect.top, nodeId: d.id })
+        }
       })
 
+    // Relationship names shown along the hovered note's edges, above the nodes.
+    const edgeLabelLayer = g.append('g').attr('class', 'graph-edge-labels')
+
+    // Lookups for highlight(), built once per rebuild.
+    node.each(function (d) { nodeEls.set(d.id, this) })
+    link.each(function (l) {
+      const entry = { datum: l, el: this }
+      for (const id of [l.source.id ?? l.source, l.target.id ?? l.target]) {
+        if (!edgesOf.has(id)) edgesOf.set(id, [])
+        edgesOf.get(id).push(entry)
+      }
+    })
+
+    // The selection ring is added only to the selected note (see addRing), not to every node.
+    node.filter(d => d.id === selectedNodeId).each(function () { addRing(this, 'graph-node-ring') })
+
     node.append('circle')
+      .attr('class', 'graph-node-dot')
       .attr('r', d => d._r)
       .style('stroke', d => {
         const primaryTagId = (d.tags || [])[0]
@@ -596,22 +790,80 @@ const GraphView = forwardRef(function GraphView({
     if (!compactMode) {
       node.append('text')
         .attr('class', 'graph-node-rate')
-        .text(d => {
-          const rate = displayConfidence(d)
-          return (rate != null && rate > 0) ? rate : ''
-        })
+        .text(confidenceText)
         .attr('x', 0).attr('y', 0)
         .attr('text-anchor', 'middle').attr('dominant-baseline', 'middle')
-        .style('font-size', d => `${Math.round(d._r * 0.85)}px`)  // inline so it beats the 11px .graph-node text rule
-        .attr('font-weight', '600')
+        .style('font-size', d => `${Math.round(d._r * 0.8)}px`)  // inline so it beats the .graph-node text rule
+        .attr('font-weight', '700')
         .style('fill', '#000').style('stroke', 'none').style('pointer-events', 'none')
     }
 
     if (!compactMode) {
       node.append('text')
         .attr('class', 'graph-node-label')
-        .text(d => { const t = d.title || ''; return t.length > 18 ? t.slice(0, 17) + '…' : t })
-        .attr('x', d => d._r + 6).attr('y', 0)
+        .text(d => labelText(d.title))
+        .attr('x', d => d._r + LABEL_GAP).attr('y', 0)
+    }
+
+    // Shows as many labels as fit without overlapping, in screen space at the
+    // current zoom: the selected note first, then pinned notes, then the most
+    // connected. Hidden labels come back on hover. Runs once the layout settles
+    // and when zooming pauses, never per tick.
+    function declutterLabels() {
+      if (compactMode) return
+      const k = d3.zoomTransform(svgEl).k
+      const CELL = 48
+      const grid = new Map()
+      const boxes = []
+      const cellKeys = (x0, y0, x1, y1) => {
+        const keys = []
+        for (let cx = Math.floor(x0 / CELL); cx <= Math.floor(x1 / CELL); cx++)
+          for (let cy = Math.floor(y0 / CELL); cy <= Math.floor(y1 / CELL); cy++) keys.push(cx + ',' + cy)
+        return keys
+      }
+      const collides = (b, ownIndex) => {
+        for (const key of cellKeys(b[0], b[1], b[2], b[3])) {
+          for (const i of grid.get(key) || []) {
+            if (i === ownIndex) continue
+            const o = boxes[i]
+            if (b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]) return true
+          }
+        }
+        return false
+      }
+      const insert = b => {
+        const i = boxes.length
+        boxes.push(b)
+        for (const key of cellKeys(b[0], b[1], b[2], b[3])) {
+          if (!grid.has(key)) grid.set(key, [])
+          grid.get(key).push(i)
+        }
+        return i
+      }
+      // Every node's circle is an obstacle too (boxes are [x0, y0, x1, y1] in screen px).
+      const circleIndex = new Map()
+      nodeData.forEach(d => {
+        if (d.x == null) return
+        const r = d._r * k
+        circleIndex.set(d.id, insert([d.x * k - r, d.y * k - r, d.x * k + r, d.y * k + r]))
+      })
+      const selected = selectedIdRef.current
+      const order = nodeData.filter(d => d.x != null).sort((a, b) =>
+        (b.id === selected) - (a.id === selected)
+        || pinnedNodeIds.has(b.id) - pinnedNodeIds.has(a.id)
+        || (degree[b.id] || 0) - (degree[a.id] || 0)
+        || b._r - a._r)
+      const shown = new Set()
+      for (const d of order) {
+        const w = measureLabel(labelText(d.title))
+        const x0 = (d.x + d._r + LABEL_GAP) * k
+        const b = [x0, d.y * k - 8, x0 + w, d.y * k + 8]
+        if (d.id === selected || !collides(b, circleIndex.get(d.id))) {
+          insert(b)
+          shown.add(d.id)
+        }
+      }
+      node.select('text.graph-node-label').classed('is-hidden', d => !shown.has(d.id))
     }
 
     if (!compactMode) {
@@ -635,16 +887,21 @@ const GraphView = forwardRef(function GraphView({
         const dist = Math.sqrt(dx * dx + dy * dy)
         if (dist === 0) return ''
         const ux = dx / dist, uy = dy / dist
-        const x1 = sx + ux * d.source._r, y1 = sy + uy * d.source._r
-        const x2 = tx - ux * d.target._r, y2 = ty - uy * d.target._r
+        // A small gap where edges meet nodes keeps busy hubs readable.
+        const x1 = sx + ux * (d.source._r + 2), y1 = sy + uy * (d.source._r + 2)
+        const x2 = tx - ux * (d.target._r + 3), y2 = ty - uy * (d.target._r + 3)
         // Single edge for this pair → straight line.
-        if ((d._pairCount || 1) <= 1) return `M${x1},${y1} L${x2},${y2}`
+        if ((d._pairCount || 1) <= 1) {
+          d._mx = (x1 + x2) / 2; d._my = (y1 + y2) / 2   // where its hover label goes
+          return `M${x1},${y1} L${x2},${y2}`
+        }
         // Multiple edges → bow each one aside by a stable, direction-independent
         // offset so mutual/parallel edges separate instead of overlapping.
         const sign = (d.source.id < d.target.id) ? 1 : -1
         const off = (d._pairIndex - (d._pairCount - 1) / 2) * EDGE_FAN * sign
         const mx = (x1 + x2) / 2 - uy * off * 2
         const my = (y1 + y2) / 2 + ux * off * 2
+        d._mx = (x1 + x2) / 4 + mx / 2; d._my = (y1 + y2) / 4 + my / 2   // the curve's midpoint
         return `M${x1},${y1} Q${mx},${my} ${x2},${y2}`
       }
       link.attr('d', pathD)
@@ -652,6 +909,7 @@ const GraphView = forwardRef(function GraphView({
       node.attr('transform', d => `translate(${d.x},${d.y})`)
     }
     simulation.on('tick', drawPositions)
+    simulation.on('end', declutterLabels)
 
     // Zoom out (never in) and centre so the whole layout is in view.
     const fitTransform = () => {
@@ -660,12 +918,23 @@ const GraphView = forwardRef(function GraphView({
       const y0 = d3.min(nodeData, d => d.y - d._r), y1 = d3.max(nodeData, d => d.y + d._r)
       const pad = 40
       const viewW = svgEl.clientWidth, viewH = svgEl.clientHeight
-      const k = Math.max(0.2, Math.min(1, (viewW - pad * 2) / (x1 - x0), (viewH - pad * 2) / (y1 - y0)))
+      // Leave the open legend's strip free on wide canvases so it doesn't cover notes.
+      const legendW = svgEl.parentElement?.querySelector('.graph-legend-panel')?.offsetWidth || 0
+      const inset = legendW && viewW > 900 ? legendW + 16 : 0
+      const k = Math.max(0.2, Math.min(1, (viewW - inset - pad * 2) / (x1 - x0), (viewH - pad * 2) / (y1 - y0)))
       return d3.zoomIdentity
-        .translate(viewW / 2 - k * (x0 + x1) / 2, viewH / 2 - k * (y0 + y1) / 2)
+        .translate(inset + (viewW - inset) / 2 - k * (x0 + x1) / 2, viewH / 2 - k * (y0 + y1) / 2)
         .scale(k)
     }
     const sameTransform = (a, b) => a.k === b.k && a.x === b.x && a.y === b.y
+
+    // For the Fit button and the 0 key.
+    fitViewRef.current = () => {
+      settleNow()
+      if (!nodeData.some(d => d.x != null)) return
+      const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      svg.interrupt().transition().duration(reduce ? 0 : 450).call(zoomBehavior.transform, fitTransform())
+    }
 
     // Fresh default layout: paint the seed straight away so the view opens at
     // once, then settle and untangle it a slice per frame and glide the nodes to
@@ -673,6 +942,7 @@ const GraphView = forwardRef(function GraphView({
     // seed now and follows the layout to its final fit.
     if (seeded) {
       drawPositions()
+      firstLabelsFrame = requestAnimationFrame(settleLabels)   // after the first paint
       const t = zoomTransformRef.current
       let fitted = null
       if (!t || sameTransform(t, d3.zoomIdentity)) {
@@ -698,12 +968,14 @@ const GraphView = forwardRef(function GraphView({
                   d.y = shown[i][1] + (target[i][1] - shown[i][1]) * p
                 })
                 drawPositions()
-                if (p === 1) { glide.timer.stop(); glide = null }
+                if (p === 1) { glide.timer.stop(); glide = null; settleLabels() }
               }),
             }
           },
         }),
       }
+    } else {
+      firstLabelsFrame = requestAnimationFrame(settleLabels)
     }
 
     svg.on('contextmenu', (event) => {
@@ -720,6 +992,10 @@ const GraphView = forwardRef(function GraphView({
     return () => {
       simulation.stop()
       svg.interrupt()
+      clearTimeout(declutterTimer)
+      cancelAnimationFrame(firstLabelsFrame)
+      nodeData.forEach(d => clearTimeout(d._hoverTimer))
+      hideCard()
       if (refine) {
         // Interrupted before the layout was refined (a rebuild, or React's
         // development double-run): forget the half-done positions so the next
@@ -767,21 +1043,19 @@ const GraphView = forwardRef(function GraphView({
       d.metadata = fresh.metadata
       d.confidence = fresh.confidence
       const sel = d3.select(this)
-      sel.select('text.graph-node-label')
-        .text(() => { const t = fresh.title || ''; return t.length > 18 ? t.slice(0, 17) + '…' : t })
-      sel.select('text.graph-node-rate')
-        .text(() => {
-          const rate = displayConfidence(fresh)
-          return (rate != null && rate > 0) ? rate : ''
-        })
+      sel.attr('aria-label', (fresh.title || 'Untitled note') + (d._ariaSuffix || ''))
+      sel.select('text.graph-node-label').text(labelText(fresh.title))
+      sel.select('text.graph-node-rate').text(confidenceText(d))
     })
   }, [nodes])
 
-  // Lightweight selection — just toggles CSS class, no simulation restart
+  // Lightweight selection — toggles the class and moves the ring, no simulation restart
   useEffect(() => {
     if (!svgRef.current) return
-    d3.select(svgRef.current).selectAll('.graph-node')
-      .classed('selected', d => d?.id === selectedNodeId)
+    const allNodes = d3.select(svgRef.current).selectAll('.graph-node')
+    allNodes.classed('selected', d => d?.id === selectedNodeId)
+    allNodes.selectAll('.graph-node-ring').remove()
+    allNodes.filter(d => d?.id === selectedNodeId).each(function () { addRing(this, 'graph-node-ring') })
   }, [selectedNodeId])
 
   // Lightweight ego view — dims non-neighborhood nodes, no simulation restart
@@ -831,10 +1105,12 @@ const GraphView = forwardRef(function GraphView({
     if (!q) {
       allNodes.classed('search-match', false).classed('search-dimmed', false)
       allLinks.classed('search-dimmed', false)
+      setSearchMatchCount(0)
       return
     }
     const matches = new Set()
     allNodes.each(d => { if ((d.title || '').toLowerCase().includes(q)) matches.add(d.id) })
+    setSearchMatchCount(matches.size)
     allNodes
       .classed('search-match', d => matches.has(d.id))
       .classed('search-dimmed', d => !matches.has(d.id))
@@ -883,6 +1159,65 @@ const GraphView = forwardRef(function GraphView({
     }
   }, [studyHighlight, structureKey, tagFilter, layoutMode, compactMode])
 
+  // ── Zoom, pan and find — for the on-canvas buttons and the keyboard ─────────
+  const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+
+  function zoomBy(factor) {
+    const svgEl = svgRef.current
+    const zoom = zoomBehaviorRef.current
+    if (!svgEl || !zoom) return
+    d3.select(svgEl).interrupt().transition().duration(reducedMotion() ? 0 : 200).call(zoom.scaleBy, factor)
+  }
+
+  function panBy(dx, dy) {
+    const svgEl = svgRef.current
+    const zoom = zoomBehaviorRef.current
+    if (!svgEl || !zoom) return
+    const t = d3.zoomTransform(svgEl)
+    d3.select(svgEl).interrupt().call(zoom.translateBy, dx / t.k, dy / t.k)
+  }
+
+  // Centres the view on the first note whose title matches the search, and selects it.
+  function jumpToFirstMatch() {
+    const svgEl = svgRef.current
+    const zoom = zoomBehaviorRef.current
+    const q = searchQuery.trim().toLowerCase()
+    if (!svgEl || !zoom || !q) return
+    const match = d3.select(svgEl).selectAll('.graph-node').data()
+      .filter(d => d?.x != null && (d.title || '').toLowerCase().includes(q))
+      .sort((a, b) => (a.title || '').toLowerCase().indexOf(q) - (b.title || '').toLowerCase().indexOf(q))[0]
+    if (!match) return
+    const k = Math.max(1, d3.zoomTransform(svgEl).k)
+    const target = d3.zoomIdentity
+      .translate(svgEl.clientWidth / 2 - match.x * k, svgEl.clientHeight / 2 - match.y * k)
+      .scale(k)
+    d3.select(svgEl).interrupt().transition().duration(reducedMotion() ? 0 : 450).call(zoom.transform, target)
+    if (splitModeRef.current) onSelectNodeSplit?.(match)
+    else onHighlightNode?.(match)
+  }
+
+  function onCanvasKeyDown(e) {
+    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return
+    const step = 80
+    const keys = {
+      '+': () => zoomBy(1.3), '=': () => zoomBy(1.3), '-': () => zoomBy(1 / 1.3), '_': () => zoomBy(1 / 1.3),
+      '0': () => fitViewRef.current?.(),
+      ArrowLeft: () => panBy(step, 0), ArrowRight: () => panBy(-step, 0),
+      ArrowUp: () => panBy(0, step), ArrowDown: () => panBy(0, -step),
+    }
+    const action = keys[e.key]
+    if (action && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault()
+      action()
+    }
+  }
+
+  const relTypesInUse = useMemo(() => {
+    const used = new Set()
+    nodes.forEach(n => (n.relationships || []).forEach(r => used.add(r.relationshipId)))
+    return Object.entries(relDefs || {}).filter(([id]) => used.has(id)).map(([id, r]) => ({ ...r, id }))
+  }, [nodes, relDefs])
+
   return (
     <div className={`graph-overlay${pendingRel ? ' graph-overlay--pending' : ''}`} ref={splitOverlayRef}>
       {pendingRel && (
@@ -892,14 +1227,27 @@ const GraphView = forwardRef(function GraphView({
       )}
       <div className="graph-view-header">
         <button className="btn-ghost" onClick={onClose}>← Back</button>
-        <input
-          className="graph-search"
-          type="text"
-          placeholder="Search notes…"
-          value={searchQuery}
-          onChange={e => setSearchQuery(e.target.value)}
-          autoComplete="off"
-        />
+        <div className="graph-search-wrap">
+          <input
+            className="graph-search"
+            type="text"
+            placeholder="Find a note…"
+            value={searchQuery}
+            onChange={e => setSearchQuery(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === 'Enter') { e.preventDefault(); jumpToFirstMatch() }
+              if (e.key === 'Escape') setSearchQuery('')
+            }}
+            autoComplete="off"
+            aria-label="Find a note in the graph (Enter jumps to it)"
+            title="Enter jumps to the first match"
+          />
+          {searchQuery.trim() && (
+            <span className={`graph-search-count${searchMatchCount === 0 ? ' is-none' : ''}`} aria-live="polite">
+              {searchMatchCount === 0 ? 'No match' : `${searchMatchCount} found`}
+            </span>
+          )}
+        </div>
         <div className="graph-tag-dropdown" ref={tagDropdownRef}>
           <button
             className={`graph-tag-dropdown-btn${tagDropdownOpen ? ' open' : ''}`}
@@ -957,13 +1305,14 @@ const GraphView = forwardRef(function GraphView({
           className="graph-view-style-select"
           value={layoutMode ?? ''}
           onChange={e => setLayoutMode(e.target.value || null)}
-          title="View style"
+          title="How notes are arranged"
+          aria-label="Layout"
         >
-          <option value="">View Style...</option>
-          <option value="hierarchical">Hierarchical</option>
-          <option value="pinnedTop">Pinned Top</option>
-          <option value="radial">Radial</option>
-          <option value="tagClusters">Clusters</option>
+          <option value="">Layout: Natural</option>
+          <option value="hierarchical">Layout: Top-down</option>
+          <option value="pinnedTop">Layout: Pinned on top</option>
+          <option value="radial">Layout: Around selected</option>
+          <option value="tagClusters">Layout: Grouped by tag</option>
         </select>
         <div className="graph-ego-controls">
           <button
@@ -1005,45 +1354,94 @@ const GraphView = forwardRef(function GraphView({
         </button>
       </div>
       <div className={`graph-body${splitMode ? ' graph-body--split' : ''}`}>
-        <div className="graph-canvas-area" style={splitMode ? { width: `${splitWidth}%` } : undefined}>
-          <svg ref={svgRef} className="graph-svg" />
-          <div className="graph-legend">
-            <button
-              className="graph-legend-toggle"
-              onClick={() => setLegendOpen(v => !v)}
-              title="Toggle legend"
-            >
-              {legendOpen ? '✕' : '?'}
-            </button>
-            {legendOpen && (
-              <div className="graph-legend-panel">
+        <div
+          className="graph-canvas-area"
+          style={splitMode ? { width: `${splitWidth}%` } : undefined}
+          onKeyDown={onCanvasKeyDown}
+        >
+          <svg
+            ref={svgRef}
+            className="graph-svg"
+            tabIndex={0}
+            role="group"
+            aria-label={`Graph of ${nodes.length} note${nodes.length === 1 ? '' : 's'}. Tab through notes; Enter opens one. Arrow keys pan, plus and minus zoom, 0 fits everything.`}
+          />
+
+          {/* What the picture means: open by default, collapsible, remembered */}
+          <div className={`graph-legend${legendOpen ? ' is-open' : ''}`}>
+            {legendOpen ? (
+              <div className="graph-legend-panel" role="region" aria-label="Legend">
+                <div className="graph-legend-head">
+                  <span>Legend</span>
+                  <button className="graph-legend-close" onClick={toggleLegend} aria-label="Hide legend" title="Hide legend">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
+                  </button>
+                </div>
+
                 {tagsList.length > 0 && (
                   <div className="graph-legend-section">
-                    <div className="graph-legend-label">Tags</div>
-                    {tagsList.map(t => (
-                      <div key={t.id} className="graph-legend-row">
-                        <span className="graph-legend-dot" style={t.color ? { background: t.color } : undefined} />
-                        <span>{t.name}</span>
+                    <div className="graph-legend-label">Colour = tag <span className="graph-legend-sub">click to filter</span></div>
+                    <div className="graph-legend-tags">
+                      {tagsList.map(t => (
+                        <button
+                          key={t.id}
+                          className={`graph-legend-tag${tagFilter.has(t.id) ? ' is-active' : ''}${tagFilter.size > 0 && !tagFilter.has(t.id) ? ' is-off' : ''}`}
+                          onClick={() => toggleTag(t.id)}
+                          aria-pressed={tagFilter.has(t.id)}
+                        >
+                          <span className="graph-legend-dot" style={t.color ? { background: t.color } : undefined} />
+                          {t.name}
+                        </button>
+                      ))}
+                      {tagFilter.size > 0 && (
+                        <button className="graph-legend-tag graph-legend-clear" onClick={() => setTagFilter(new Set())}>Show all</button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {relTypesInUse.length > 0 && (
+                  <div className="graph-legend-section">
+                    <div className="graph-legend-label">Arrows = relationships</div>
+                    {relTypesInUse.map(r => (
+                      <div key={r.id} className="graph-legend-row">
+                        <svg width="28" height="10" aria-hidden="true" style={{ flexShrink: 0, color: r.color || 'var(--text-2)' }}>
+                          <line x1="1" y1="5" x2="21" y2="5" stroke="currentColor" strokeWidth="2" />
+                          <path d="M20 1.5L27 5L20 8.5z" fill="currentColor" />
+                        </svg>
+                        <span>{r.name}</span>
                       </div>
                     ))}
                   </div>
                 )}
-                <div className="graph-legend-section">
-                  <div className="graph-legend-label">Edges</div>
-                  <div className="graph-legend-row">
-                    <svg width="36" height="20" style={{ flexShrink: 0 }}>
-                      <defs>
-                        <marker id="leg-arrow" viewBox="0 -3 7 6" refX="6" refY="0" markerWidth="5" markerHeight="5" orient="auto">
-                          <path d="M0,-2.5L6,0L0,2.5" fill="currentColor" />
-                        </marker>
-                      </defs>
-                      <line x1="4" y1="10" x2="30" y2="10" stroke="currentColor" strokeWidth="1.5" markerEnd="url(#leg-arrow)" />
-                    </svg>
-                    <span>directed relationship</span>
-                  </div>
+
+                <div className="graph-legend-section graph-legend-keys">
+                  <div className="graph-legend-row"><span className="graph-legend-size" aria-hidden="true"><i /><i /><i /></span>Bigger = more connections</div>
+                  {!compactMode && <div className="graph-legend-row"><span className="graph-legend-num" aria-hidden="true">7</span>Number = confidence (0–10)</div>}
                 </div>
+
+                <p className="graph-legend-hint">
+                  Hover to see links · Double-click to open · Right-click for more
+                </p>
               </div>
+            ) : (
+              <button className="graph-legend-open" onClick={toggleLegend} aria-label="Show legend" title="Show legend">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5.5M12 7.5v.01" /></svg>
+                Legend
+              </button>
             )}
+          </div>
+
+          <div className="graph-zoom" role="group" aria-label="Zoom">
+            <button onClick={() => zoomBy(1.3)} title="Zoom in (+)" aria-label="Zoom in">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
+            </button>
+            <button onClick={() => zoomBy(1 / 1.3)} title="Zoom out (−)" aria-label="Zoom out">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M5 12h14" /></svg>
+            </button>
+            <button onClick={() => fitViewRef.current?.()} title="Fit everything (0)" aria-label="Fit everything in view">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M4 9V5a1 1 0 011-1h4M20 9V5a1 1 0 00-1-1h-4M4 15v4a1 1 0 001 1h4M20 15v4a1 1 0 01-1 1h-4" /></svg>
+            </button>
           </div>
         </div>
         {splitMode && (

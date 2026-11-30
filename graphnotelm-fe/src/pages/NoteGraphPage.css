@@ -1384,14 +1384,77 @@
   pointer-events: none;
   background: var(--bg-2);
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
-  padding: 4px 10px;
-  font-size: 11.5px;
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  font-weight: 500;
   color: var(--text);
   white-space: nowrap;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
   opacity: 0;
   transition: opacity var(--t-fast);
   z-index: 10;
+}
+
+.graph-hovercard {
+  position: absolute;
+  z-index: 12;
+  width: max-content;
+  max-width: 260px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--bg-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
+  font-family: var(--font-body);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(2px);
+  transition: opacity var(--t-fast), transform var(--t-fast);
+}
+
+.graph-hovercard.is-visible { opacity: 1; transform: none; }
+
+.ghc-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.ghc-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+
+.ghc-tag {
+  padding: 1px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+
+.ghc-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.ghc-rels {
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.ghc-hint {
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--text-3);
 }
 
 /* ── D3 graph nodes & links ─────────────────────────────────────────────── */
@@ -1411,16 +1474,31 @@
   cursor: pointer;
   transition: fill var(--t-fast), stroke-width var(--t-fast);
 }
-.graph-node:hover circle { fill: var(--hover); }
-.graph-node.selected circle {
-  fill: var(--accent-2);
-  stroke-width: 2.5px;
-  filter: drop-shadow(0 0 6px var(--accent));
-}
-.graph-node.focused circle {
+.graph-node:hover .graph-node-dot { fill: var(--hover); }
+.graph-node { outline: none; }
+.graph-node.selected .graph-node-dot { stroke-width: 2.5px; }
+.graph-node.focused .graph-node-dot {
   stroke-width: 2px;
   filter: drop-shadow(0 0 8px currentColor);
 }
+
+/* Selection ring, drawn behind the selected note only, so it stands out at any size */
+.graph-node circle.graph-node-ring {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2.5px;
+  pointer-events: none;
+  filter: drop-shadow(0 0 6px var(--accent));
+}
+/* Keyboard focus: a dashed ring in the text colour */
+.graph-node circle.graph-node-focusring {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 2px;
+  stroke-dasharray: 4 3;
+  pointer-events: none;
+}
+
 .graph-node text {
   fill: var(--text);
   font-family: var(--font-ui);
@@ -1432,18 +1510,56 @@
   stroke-width: 3px;
   stroke-linejoin: round;
 }
-.graph-node.dimmed { opacity: 0.18; }
+
+/* Titles keep a constant on-screen size: --gk is the zoom scale, set while zooming. */
+.graph-node text.graph-node-label {
+  font-family: var(--font-body);
+  font-size: calc(12px / var(--gk, 1));
+  font-weight: 500;
+  stroke-width: calc(3.5px / var(--gk, 1));
+}
+/* Labels that would overlap are hidden, but always show for the notes you're looking at */
+.graph-node text.graph-node-label.is-hidden { opacity: 0; }
+.graph-node.selected text.graph-node-label,
+.graph-node.focused text.graph-node-label,
+.graph-node.neighbor text.graph-node-label,
+.graph-node.search-match text.graph-node-label,
+.graph-node:focus-visible text.graph-node-label { opacity: 1; }
+.graph-node.focused text.graph-node-label { font-weight: 700; }
+
+/* While a note is hovered, everything it isn't directly linked to fades. :where() keeps this
+   at the same weight as the ego/search/study dimming rules further down, which still win. */
+.graph-svg.is-hovering :where(.graph-node:not(.lit):not(.selected)) { opacity: 0.18; }
+
+/* Relationship names along the hovered note's edges */
+.graph-edge-label {
+  fill: var(--text-2);
+  font-family: var(--font-body);
+  font-size: calc(11px / var(--gk, 1));
+  font-weight: 600;
+  text-anchor: middle;
+  dominant-baseline: middle;
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-width: calc(4px / var(--gk, 1));
+  stroke-linejoin: round;
+  pointer-events: none;
+  animation: modalFadeIn 120ms ease both;
+}
 
 /* Edges rest faded and come to full color when hovered, or when a hovered node reaches them.
    opacity rather than stroke-opacity so the arrowhead fades with the line. The ego/search/study
    dimmed rules further down share this specificity and come later, so they still win. */
 .graph-link {
-  opacity: 0.2;
+  opacity: var(--link-rest, 0.38);
   fill: none;
   transition: opacity var(--t-med);
 }
-.graph-link.highlighted { opacity: 1; }
-.graph-link.dimmed { opacity: 0.08; }
+/* Large graphs rest fainter so the structure doesn't turn to mush */
+.graph-svg.is-dense { --link-rest: 0.2; }
+.graph-link.highlighted,
+.graph-link.lit { opacity: 1; }
+.graph-svg.is-hovering :where(.graph-link:not(.lit)) { opacity: 0.06; }
 
 .level-line {
   stroke: var(--border);
@@ -1741,81 +1857,201 @@
   position: relative;
 }
 
+/* Legend (bottom left) and zoom controls (bottom right) float over the canvas */
 .graph-legend {
   position: absolute;
+  left: 14px;
   bottom: 14px;
-  right: 14px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
   z-index: 10;
+  width: 250px;
+  max-width: calc(100% - 90px);
+  font-family: var(--font-body);
 }
 
-.graph-legend-toggle {
+.graph-legend:not(.is-open) { width: auto; }
+
+.graph-legend-open {
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 17px;
+  background: var(--bg-2);
+  color: var(--text-2);
+  font-family: var(--font-body);
+  font-size: 13px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+}
+
+.graph-legend-open:hover { color: var(--text); background: var(--hover); border-color: var(--border-strong); }
+
+.graph-legend-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: calc(100vh - 160px);
+  overflow-y: auto;
+  padding: 12px 14px 12px;
+  background: color-mix(in oklch, var(--bg-2) 94%, transparent);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.35);
+  scrollbar-width: thin;
+}
+
+.graph-legend-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.graph-legend-close {
   width: 26px;
   height: 26px;
   padding: 0;
   display: grid;
   place-items: center;
-  font-size: 12px;
-  font-weight: 600;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
   color: var(--text-3);
-  background: var(--bg-2);
-  border: 1px solid var(--border);
-  border-radius: 50%;
-  cursor: pointer;
-  transition: color var(--t-fast), background var(--t-fast), border-color var(--t-fast);
 }
 
-.graph-legend-toggle:hover {
-  color: var(--text-2);
-  background: var(--hover);
-  border-color: var(--border-strong);
-}
-
-.graph-legend-panel {
-  background: var(--bg-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 10px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 170px;
-  box-shadow: 0 4px 16px rgba(0,0,0,0.18);
-}
+.graph-legend-close:hover { background: var(--hover); color: var(--text); border: none; }
 
 .graph-legend-section {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 
 .graph-legend-label {
-  font-size: 9.5px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.07em;
-  color: var(--text-muted);
-  margin-bottom: 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
 }
+
+.graph-legend-sub { font-weight: 400; color: var(--text-3); margin-left: 4px; }
+
+.graph-legend-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+
+.graph-legend-dot {
+  width: 9px;
+  height: 9px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.graph-legend-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  transition: opacity var(--t-fast), background var(--t-fast);
+}
+
+.graph-legend-tag:hover { background: var(--hover); border-color: var(--border-strong); }
+.graph-legend-tag.is-active { background: var(--accent-2); border-color: var(--accent); }
+.graph-legend-tag.is-off { opacity: 0.45; }
+.graph-legend-clear { color: var(--text-2); border-style: dashed; }
 
 .graph-legend-row {
   display: flex;
   align-items: center;
-  gap: 7px;
-  font-size: 11px;
+  gap: 8px;
+  font-size: 12.5px;
   color: var(--text-2);
 }
 
-.graph-legend-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
+.graph-legend-keys { gap: 7px; }
+
+.graph-legend-size { display: inline-flex; align-items: center; gap: 2px; width: 28px; flex-shrink: 0; }
+.graph-legend-size i { display: block; border-radius: 50%; background: var(--text-3); }
+.graph-legend-size i:nth-child(1) { width: 5px; height: 5px; }
+.graph-legend-size i:nth-child(2) { width: 8px; height: 8px; }
+.graph-legend-size i:nth-child(3) { width: 12px; height: 12px; }
+
+.graph-legend-num {
+  width: 18px;
+  height: 18px;
+  margin: 0 5px;
+  display: grid;
+  place-items: center;
   flex-shrink: 0;
-  background: var(--border-strong);
+  border-radius: 50%;
+  background: var(--text-3);
+  color: #000;
+  font-size: 10.5px;
+  font-weight: 700;
 }
+
+.graph-legend-hint {
+  margin: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-3);
+}
+
+.graph-zoom {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  padding: 3px;
+  gap: 2px;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+}
+
+.graph-zoom button {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-2);
+}
+
+.graph-zoom button:hover { background: var(--hover); color: var(--text); border: none; }
+
+.graph-svg:focus { outline: none; }
+.graph-svg:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* Search: the match count sits inside the field */
+.graph-search-wrap { position: relative; display: flex; align-items: center; }
+.graph-view-header .graph-search-wrap .graph-search { padding-right: 76px; }
+
+.graph-search-count {
+  position: absolute;
+  right: 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--accent);
+  pointer-events: none;
+}
+
+.graph-search-count.is-none { color: var(--text-3); }
 
 .graph-body--split .graph-canvas-area {
   flex: none;
