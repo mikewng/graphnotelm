@@ -47,41 +47,56 @@ export default function AuthPage() {
     }
   }
 
+  const isLogin = mode === 'login'
+
   return (
     <div className="auth-page">
-      <div className="auth-card">
-        <h2>{mode === 'login' ? 'Login' : 'Register'}</h2>
+      <main className="auth-card">
+        <div className="auth-brand">
+          <span className="auth-logo" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+              <path d="M7 7l10 4M7 7l3 10M17 11l-7 6" stroke="currentColor" strokeWidth="1.6" strokeOpacity="0.6" />
+              <circle cx="7" cy="7" r="3" fill="currentColor" />
+              <circle cx="17" cy="11" r="2.4" fill="currentColor" />
+              <circle cx="10" cy="17" r="2.2" fill="currentColor" />
+            </svg>
+          </span>
+          GraphNoteLM
+        </div>
+        <h1>{isLogin ? 'Welcome back' : 'Create your account'}</h1>
+        <p className="auth-sub">{isLogin ? 'Sign in to pick up where you left off.' : 'Notes that link together into a graph you can study from.'}</p>
+
         <form className="auth-form" onSubmit={handleSubmit}>
-          {mode === 'register' && (
+          {!isLogin && (
             <div className="form-group">
-              <label>Username</label>
-              <input value={username} onChange={e => setUsername(e.target.value)} required />
+              <label htmlFor="auth-username">Username</label>
+              <input id="auth-username" value={username} onChange={e => setUsername(e.target.value)} autoComplete="username" required />
             </div>
           )}
           <div className="form-group">
-            <label>Email</label>
-            <input type="email" value={email} onChange={e => setEmail(e.target.value)} required />
+            <label htmlFor="auth-email">Email</label>
+            <input id="auth-email" type="email" value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" autoFocus required />
           </div>
           <div className="form-group">
-            <label>Password</label>
-            <input type="password" value={password} onChange={e => setPassword(e.target.value)} required />
+            <label htmlFor="auth-password">Password</label>
+            <input id="auth-password" type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete={isLogin ? 'current-password' : 'new-password'} required />
           </div>
-          {error && <p className="auth-error">{error}</p>}
-          {success && <p className="auth-success">{success}</p>}
+          {error && <p className="auth-error" role="alert">{error}</p>}
+          {success && <p className="auth-success" role="status">{success}</p>}
           <button type="submit" className="btn-submit" disabled={loading}>
             {loading
-              ? <span className="auth-spinner" />
-              : mode === 'login' ? 'Login' : 'Register'
+              ? <span className="auth-spinner" aria-label="Working" />
+              : isLogin ? 'Sign in' : 'Create account'
             }
           </button>
         </form>
-        <div className="auth-switch">
-          {mode === 'login'
-            ? <button type="button" onClick={() => { setMode('register'); setError('') }}>Create an account</button>
-            : <button type="button" onClick={() => { setMode('login'); setError('') }}>Back to Login</button>
+        <p className="auth-switch">
+          {isLogin
+            ? <>New here? <button type="button" onClick={() => { setMode('register'); setError('') }}>Create an account</button></>
+            : <>Already have an account? <button type="button" onClick={() => { setMode('login'); setError('') }}>Sign in</button></>
           }
-        </div>
-      </div>
+        </p>
+      </main>
     </div>
   )
 }

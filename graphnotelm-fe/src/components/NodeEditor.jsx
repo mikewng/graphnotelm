@@ -652,7 +652,7 @@ const NodeEditor = memo(function NodeEditor({
               )
             })}
             {tagsList.length === 0
-              ? localTags.length === 0 && <span className="doc-tags-hint">No tags yet — create some in Manage Types.</span>
+              ? localTags.length === 0 && <span className="doc-tags-hint">No tags yet — add some under ⋯ › Tags & relationships.</span>
               : tagsList.some(t => !localTags.includes(t.id)) && (
                   <div className="doc-tag-picker">
                     <SearchSelect
@@ -844,7 +844,7 @@ const NodeEditor = memo(function NodeEditor({
                     </>
                   )}
                 </div>
-                {relTypesList.length === 0 && <p className="hint">Create relationship types in Manage Types.</p>}
+                {relTypesList.length === 0 && <p className="hint">Add relationship types under ⋯ › Tags &amp; relationships in the top bar.</p>}
               </div>
             </div>
           )}

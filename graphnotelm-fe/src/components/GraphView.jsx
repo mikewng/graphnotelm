@@ -720,7 +720,8 @@ const GraphView = forwardRef(function GraphView({
       .on('contextmenu', (event, d) => {
         event.preventDefault()
         event.stopPropagation()
-        hideCard()
+        clearTimeout(d._hoverTimer)
+        clearHighlight()
         setContextMenu({ x: event.clientX, y: event.clientY, nodeId: d.id })
       })
       .on('mouseover', (event, d) => {
@@ -732,8 +733,10 @@ const GraphView = forwardRef(function GraphView({
         clearHighlight()
       })
       .on('focus', (event, d) => {
-        // Only keyboard focus gets the dashed ring; a mouse click focuses too, but it doesn't need one.
-        if (event.currentTarget.matches(':focus-visible')) addRing(event.currentTarget, 'graph-node-focusring')
+        // Keyboard focus only: a mouse click focuses the node too, but hover already
+        // handles the mouse, and the card would pop up under the right-click menu.
+        if (!event.currentTarget.matches(':focus-visible')) return
+        addRing(event.currentTarget, 'graph-node-focusring')
         highlight(d)
       })
       .on('blur', event => {

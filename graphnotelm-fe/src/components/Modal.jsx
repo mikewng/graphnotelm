@@ -133,7 +133,7 @@ export default function Modal({ modal, onCancel }) {
             <button className="btn-ghost" onClick={handleDecline}>{modal.declineLabel || 'No'}</button>
           )}
           <button
-            className={modal.danger ? 'btn-danger' : ''}
+            className={modal.danger ? 'btn-danger' : 'modal-primary'}
             onClick={handleConfirm}
           >{confirmLabel}</button>
         </div>

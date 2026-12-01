@@ -349,7 +349,7 @@ export default function ChatSideBar({ isOpen, onClose, graphId, graphName, selec
             value={input}
             onChange={handleInput}
             onKeyDown={handleKeyDown}
-            placeholder="ask anything about your notes..."
+            placeholder="Ask anything about your notes…"
             rows={1}
             disabled={connStatus !== 'connected'}
           />

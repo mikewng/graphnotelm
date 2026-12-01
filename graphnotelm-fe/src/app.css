@@ -22,8 +22,8 @@
   --red:           oklch(0.72 0.16 25);
   --green:         oklch(0.76 0.13 150);
   --blue:          oklch(0.74 0.11 245);
-  --radius:        4px;
-  --radius-lg:     6px;
+  --radius:        6px;
+  --radius-lg:     10px;
   --font-ui:       'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   --font-body:     'Inter', system-ui, sans-serif;
   --t-fast:        120ms cubic-bezier(.4,0,.2,1);
@@ -48,8 +48,8 @@ html, body, #root {
 }
 
 body {
-  font-family: var(--font-ui);
-  font-size: 13px;
+  font-family: var(--font-body);
+  font-size: 13.5px;
   line-height: 1.5;
   background: var(--bg);
   color: var(--text);
@@ -192,16 +192,17 @@ header h2 {
 
 /* ── Buttons ────────────────────────────────────────────────────────────── */
 button {
-  padding: 5px 12px;
+  padding: 6px 12px;
   background: var(--bg-3);
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   cursor: pointer;
-  font-size: 12px;
+  font-size: 13px;
   font-family: inherit;
   line-height: 1.4;
   transition: background var(--t-fast), border-color var(--t-fast);
+  font-weight: 500;
 }
 
 button:hover {
@@ -247,7 +248,7 @@ button.btn-outline:hover {
 input,
 textarea,
 select {
-  padding: 5px 8px;
+  padding: 7px 10px;
   font-family: inherit;
   font-size: 13px;
   border: 1px solid var(--border);
@@ -265,11 +266,9 @@ select:focus {
 }
 
 label {
-  font-size: 10px;
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--text-2);
-  text-transform: uppercase;
-  letter-spacing: 0.10em;
 }
 
 /* ── Form helpers ───────────────────────────────────────────────────────── */
@@ -465,11 +464,9 @@ label {
 
 /* ── Section headings ───────────────────────────────────────────────────── */
 .section-title {
-  font-size: 10px;
+  font-size: 13px;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.10em;
-  color: var(--text-3);
+  color: var(--text-2);
   padding-bottom: 8px;
   border-bottom: 1px solid var(--border);
   margin-bottom: 10px;
@@ -534,9 +531,9 @@ label {
 .modal-box {
   background: var(--bg-2);
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
-  padding: 22px 24px 20px;
-  width: 380px;
+  border-radius: 14px;
+  padding: 24px 24px 20px;
+  width: 420px;
   max-width: calc(100vw - 32px);
   box-shadow: 0 24px 64px rgba(0,0,0,0.45);
   animation: modalSlideIn 160ms cubic-bezier(.4,0,.2,1) both;
@@ -548,15 +545,15 @@ label {
 }
 
 .modal-title {
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
   color: var(--text);
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 
 .modal-message {
-  font-size: 12.5px;
+  font-size: 14px;
   color: var(--text-2);
   line-height: 1.55;
   margin-bottom: 18px;
@@ -570,11 +567,9 @@ label {
 }
 
 .modal-field-label {
-  font-size: 10px;
+  font-size: 12.5px;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.10em;
-  color: var(--text-3);
+  color: var(--text-2);
 }
 
 .modal-optional {
@@ -589,9 +584,9 @@ label {
   width: 100%;
   background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 8px 10px;
-  font-size: 13px;
+  border-radius: 8px;
+  padding: 9px 12px;
+  font-size: 14px;
   color: var(--text);
   margin-bottom: 18px;
   transition: border-color var(--t-fast);
@@ -667,4 +662,148 @@ label {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+  margin-top: 4px;
 }
+
+/* ── Shared polish ─────────────────────────────────────────────────────────
+   Keyboard focus is always visible; inputs show focus with their border instead. */
+button:focus-visible,
+a:focus-visible,
+[tabindex]:not(svg):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible { outline: none; }
+
+button:disabled { cursor: default; }
+
+/* Dialog buttons: confirm is the accent action, cancel is quiet */
+.modal-actions button {
+  min-width: 84px;
+  height: 36px;
+  border-radius: 9px;
+  font-size: 13.5px;
+}
+
+.modal-actions button.btn-ghost { border-color: transparent; color: var(--text-2); }
+.modal-actions button.btn-ghost:hover { background: var(--hover); color: var(--text); border-color: transparent; }
+
+.modal-actions button.modal-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--bg);
+  font-weight: 600;
+}
+
+.modal-actions button.modal-primary:hover { background: var(--accent); border-color: var(--accent); filter: brightness(1.08); }
+.modal-actions button.btn-danger { font-weight: 600; }
+
+/* Keyboard hints keep the monospace face */
+kbd { font-family: var(--font-ui); }
+
+/* ── AI dialogs: "Generate with AI" (home) and "Extract note" (notes page) ── */
+.extract-backdrop {
+  position: fixed;
+  inset: 0;
+  background: oklch(0 0 0 / 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 300;
+  backdrop-filter: blur(2px);
+  animation: modalFadeIn 160ms ease both;
+}
+
+.extract-modal {
+  background: var(--bg-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  width: 600px;
+  max-width: calc(100vw - 32px);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 22px 24px;
+  box-shadow: 0 24px 64px rgba(0,0,0,0.45);
+  animation: modalSlideIn 160ms cubic-bezier(.4,0,.2,1) both;
+}
+
+.extract-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.extract-hint {
+  font-size: 13.5px;
+  color: var(--text-2);
+  line-height: 1.55;
+}
+
+.extract-name-input {
+  width: 100%;
+  font-family: var(--font-body);
+  font-size: 14px;
+  padding: 9px 12px;
+  border-radius: 8px;
+}
+
+.extract-textarea {
+  width: 100%;
+  min-height: 220px;
+  resize: vertical;
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 1.6;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  color: var(--text);
+  transition: border-color var(--t-fast);
+}
+
+.extract-textarea:focus { outline: none; border-color: var(--accent); }
+.extract-textarea::placeholder { color: var(--text-3); }
+.extract-textarea:disabled, .extract-name-input:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.extract-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--accent);
+}
+
+
+
+.extract-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  align-items: center;
+}
+
+.extract-submit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 18px;
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--accent);
+  color: var(--bg);
+  border: none;
+  border-radius: 18px;
+  cursor: pointer;
+  transition: filter var(--t-fast), opacity var(--t-fast);
+}
+
+.extract-submit:hover:not(:disabled) { filter: brightness(1.1); }
+.extract-submit:disabled { opacity: 0.5; cursor: not-allowed; }

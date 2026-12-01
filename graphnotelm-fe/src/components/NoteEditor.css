@@ -634,7 +634,7 @@ div.tb-tier-3 { display: flex; }
 
 .doc-title {
   width: 100%;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
   padding: 0;
   resize: none;
   overflow: hidden;
@@ -642,9 +642,9 @@ div.tb-tier-3 { display: flex; }
   border-radius: 0;
   background: transparent;
   font-family: var(--font-body);
-  font-size: 34px;
+  font-size: 26px;
   font-weight: 700;
-  line-height: 1.2;
+  line-height: 1.25;
   letter-spacing: -0.02em;
   color: var(--text);
 }
@@ -698,13 +698,13 @@ div.tb-tier-3 { display: flex; }
   outline: none;
   font-family: var(--font-body);
   font-size: 16px;
-  line-height: 1.5;
+  line-height: 1.4;
   color: var(--text);
   caret-color: var(--accent);
   word-break: break-word;
 }
 
-.doc-page .tiptap p { margin: 0 0 0.4em; }
+.doc-page .tiptap p { margin: 0 0 0.25em; }
 .doc-page .tiptap p:last-child { margin-bottom: 0; }
 
 .doc-page .tiptap h1,
@@ -715,18 +715,18 @@ div.tb-tier-3 { display: flex; }
   letter-spacing: -0.01em;
 }
 
-.doc-page .tiptap h1 { font-size: 1.75em; font-weight: 700; margin: 0.8em 0 0.3em; }
-.doc-page .tiptap h2 { font-size: 1.375em; font-weight: 600; margin: 0.75em 0 0.25em; }
-.doc-page .tiptap h3 { font-size: 1.125em; font-weight: 600; margin: 0.7em 0 0.2em; }
+.doc-page .tiptap h1 { font-size: 1.75em; font-weight: 700; margin: 0.65em 0 0.2em; }
+.doc-page .tiptap h2 { font-size: 1.375em; font-weight: 600; margin: 0.6em 0 0.2em; }
+.doc-page .tiptap h3 { font-size: 1.125em; font-weight: 600; margin: 0.55em 0 0.15em; }
 .doc-page .tiptap > :first-child { margin-top: 0; }
 
 .doc-page .tiptap ul,
 .doc-page .tiptap ol {
   padding-left: 1.6em;
-  margin: 0.2em 0 0.5em;
+  margin: 0.15em 0 0.35em;
 }
 
-.doc-page .tiptap li > p { margin-bottom: 0.1em; }
+.doc-page .tiptap li > p { margin-bottom: 0.05em; }
 .doc-page .tiptap li::marker { color: var(--text-2); }
 
 /* Checklists */
@@ -743,7 +743,7 @@ div.tb-tier-3 { display: flex; }
 
 .doc-page .tiptap ul[data-type="taskList"] li > label {
   flex: none;
-  margin-top: 0.22em;
+  margin-top: 0.17em;
   user-select: none;
   text-transform: none;
   letter-spacing: 0;

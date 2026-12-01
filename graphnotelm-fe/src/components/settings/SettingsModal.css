@@ -19,7 +19,7 @@
   max-height: calc(100vh - 64px);
   background: var(--bg-2);
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
+  border-radius: 14px;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
   overflow: hidden;
   animation: modalSlideIn 160ms cubic-bezier(.4, 0, .2, 1) both;
@@ -41,11 +41,9 @@
 }
 
 .set-nav-title {
-  font-size: 9.5px;
+  font-size: 15px;
   font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--text-3);
+  color: var(--text);
   padding: 0 8px;
 }
 
@@ -61,12 +59,12 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  padding: 7px 9px;
+  padding: 8px 10px;
   background: transparent;
   border: 1px solid transparent;
-  border-radius: var(--radius);
+  border-radius: 8px;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 13.5px;
   text-align: left;
   cursor: pointer;
   transition: background var(--t-fast), color var(--t-fast);
@@ -115,9 +113,9 @@
 }
 
 .set-pane-title {
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
   color: var(--text);
 }
 
@@ -157,11 +155,9 @@
 .set-group:last-child { border-bottom: none; }
 
 .set-group-title {
-  font-size: 9.5px;
-  font-weight: 700;
-  letter-spacing: 0.10em;
-  text-transform: uppercase;
-  color: var(--text-3);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
 }
 
 .set-group-desc {
@@ -187,10 +183,8 @@
 }
 
 .set-field-label {
-  font-size: 10px;
+  font-size: 12.5px;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.10em;
   color: var(--text-2);
 }
 
@@ -199,10 +193,10 @@
   min-width: 0;
   background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 7px 10px;
+  border-radius: 8px;
+  padding: 8px 11px;
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: 13.5px;
   color: var(--text);
   transition: border-color var(--t-fast);
 }
@@ -282,13 +276,13 @@
 /* ── Save button ─────────────────────────────────────────────────────────── */
 .set-save-btn {
   align-self: flex-start;
-  padding: 5px 16px;
-  font-size: 12px;
+  padding: 7px 18px;
+  font-size: 13px;
   font-weight: 600;
   background: var(--accent);
   color: var(--bg);
   border: none;
-  border-radius: var(--radius);
+  border-radius: 9px;
   cursor: pointer;
   transition: filter var(--t-fast), opacity var(--t-fast);
 }

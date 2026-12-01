@@ -54,7 +54,7 @@ export default function MetadataSidebar({ node, isOpen, onToggle, onSave, onGene
 
   return (
     <SidePanel
-      title="Metadata"
+      title="Note details"
       onClose={onToggle}
       isOpen={isOpen}
       defaultWidth={320}
@@ -95,7 +95,7 @@ export default function MetadataSidebar({ node, isOpen, onToggle, onSave, onGene
 
           <div className="metadata-field">
             <div className="metadata-field-label-row">
-              <label>LLM Metadata</label>
+              <label>AI metadata</label>
               <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
                 {!editing && metadata?.llmMetadata && (
                   <button

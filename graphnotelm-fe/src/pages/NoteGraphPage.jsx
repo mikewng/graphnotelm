@@ -818,50 +818,40 @@ export default function NoteGraphPage() {
   }
 
   // ── Tag definition CRUD ────────────────────────────────────────────────────
-  function handleCreateTag() {
-    setModal({
-      type: 'input',
-      title: 'New tag',
-      confirmLabel: 'Create',
-      fields: [
-        { key: 'tagName', label: 'Name', placeholder: 'Tag name...' },
-        { key: 'tagColor', label: 'Color', fieldType: 'color', defaultValue: '#888888', required: false },
-      ],
-      onConfirm: async ({ tagName, tagColor }) => {
-        try {
-          await tagApi.create(id, { tagName, tagColor })
-          await loadGraph()
-        } catch (err) { showError(err.message) }
-      },
-    })
+  // ── Tags & relationship types ──────────────────────────────────────────────
+  // Edited in place in the Tags & relationships panel; each returns whether it worked.
+  async function createTag({ name, color }) {
+    try {
+      await tagApi.create(id, { tagName: name, tagColor: color })
+      await loadGraph()
+      return true
+    } catch (err) { showError(err.message); return false }
   }
 
-  function handleEditTag(tagId) {
+  async function updateTag(tagId, changes) {
     const existing = graph.tags?.[tagId]
-    setModal({
-      type: 'input',
-      title: 'Edit tag',
-      confirmLabel: 'Save',
-      fields: [
-        { key: 'tagName', label: 'Name', placeholder: 'Tag name...', defaultValue: existing?.name || '' },
-        { key: 'tagColor', label: 'Color', fieldType: 'color', defaultValue: existing?.color || '#888888', required: false },
-      ],
-      onConfirm: async ({ tagName, tagColor }) => {
-        try {
-          await tagApi.edit(id, tagId, { id: tagId, tagName, tagColor })
-          await loadGraph()
-        } catch (err) { showError(err.message) }
-      },
-    })
+    if (!existing) return false
+    try {
+      await tagApi.edit(id, tagId, {
+        id: tagId,
+        tagName: changes.name ?? existing.name,
+        tagColor: changes.color ?? existing.color,
+      })
+      await loadGraph()
+      return true
+    } catch (err) { showError(err.message); return false }
   }
 
   function handleDeleteTag(tagId) {
     const tag = graph.tags?.[tagId]
+    const count = Object.values(graph.nodes || {}).filter(n => (n.tags || []).includes(tagId)).length
     setModal({
       type: 'confirm',
       title: 'Delete tag',
-      message: `Delete the tag "${tag?.name}"? It will be removed from all nodes.`,
-      confirmLabel: 'Delete',
+      message: count > 0
+        ? `Delete "${tag?.name}"? It will be removed from ${count} note${count === 1 ? '' : 's'}. The notes themselves stay.`
+        : `Delete "${tag?.name}"? No notes use it.`,
+      confirmLabel: 'Delete tag',
       danger: true,
       onConfirm: async () => {
         try {
@@ -873,57 +863,40 @@ export default function NoteGraphPage() {
     })
   }
 
-  // ── Relationship type CRUD ─────────────────────────────────────────────────
-  function handleCreateRelType() {
-    setModal({
-      type: 'input',
-      title: 'New relationship type',
-      confirmLabel: 'Create',
-      fields: [
-        { key: 'type', label: 'Name', placeholder: 'e.g. prerequisite' },
-        { key: 'hasInverse', label: 'Has inverse', fieldType: 'toggle', defaultValue: false, required: false },
-        { key: 'inverse', label: 'Inverse name', placeholder: 'e.g. leads to', required: false,
-          visibleWhen: (v) => v.hasInverse },
-        { key: 'color', label: 'Color', fieldType: 'color', defaultValue: '#888888', required: false },
-      ],
-      onConfirm: async ({ type, hasInverse, inverse, color }) => {
-        try {
-          await relationshipApi.create(id, { type, inverse: (hasInverse && inverse) || '', color })
-          await loadGraph()
-        } catch (err) { showError(err.message) }
-      },
-    })
+  async function createRelType({ name, inverse, color }) {
+    try {
+      await relationshipApi.create(id, { type: name, inverse: inverse || '', color })
+      await loadGraph()
+      return true
+    } catch (err) { showError(err.message); return false }
   }
 
-  function handleEditRelType(relTypeId) {
+  async function updateRelType(relTypeId, changes) {
     const existing = graph.relationships?.[relTypeId]
-    setModal({
-      type: 'input',
-      title: 'Edit relationship type',
-      confirmLabel: 'Save',
-      fields: [
-        { key: 'type', label: 'Name', placeholder: 'e.g. prerequisite', defaultValue: existing?.name || '' },
-        { key: 'hasInverse', label: 'Has inverse', fieldType: 'toggle', defaultValue: !!existing?.inverse, required: false },
-        { key: 'inverse', label: 'Inverse name', placeholder: 'e.g. leads to', defaultValue: existing?.inverse || '', required: false,
-          visibleWhen: (v) => v.hasInverse },
-        { key: 'color', label: 'Color', fieldType: 'color', defaultValue: existing?.color || '#888888', required: false },
-      ],
-      onConfirm: async ({ type, hasInverse, inverse, color }) => {
-        try {
-          await relationshipApi.edit(id, relTypeId, { id: relTypeId, type, inverse: (hasInverse && inverse) || '', color })
-          await loadGraph()
-        } catch (err) { showError(err.message) }
-      },
-    })
+    if (!existing) return false
+    try {
+      await relationshipApi.edit(id, relTypeId, {
+        id: relTypeId,
+        type: changes.name ?? existing.name,
+        inverse: changes.inverse ?? existing.inverse ?? '',
+        color: changes.color ?? existing.color,
+      })
+      await loadGraph()
+      return true
+    } catch (err) { showError(err.message); return false }
   }
 
   function handleDeleteRelType(relTypeId) {
     const rel = graph.relationships?.[relTypeId]
+    const count = Object.values(graph.nodes || {})
+      .reduce((sum, n) => sum + (n.relationships || []).filter(r => r.relationshipId === relTypeId).length, 0)
     setModal({
       type: 'confirm',
       title: 'Delete relationship type',
-      message: `Delete the relationship type "${rel?.name}"? This will remove it from all connections.`,
-      confirmLabel: 'Delete',
+      message: count > 0
+        ? `Delete "${rel?.name}"? ${count} connection${count === 1 ? '' : 's'} using it will be removed. The notes themselves stay.`
+        : `Delete "${rel?.name}"? No connections use it.`,
+      confirmLabel: 'Delete type',
       danger: true,
       onConfirm: async () => {
         try {
@@ -943,12 +916,12 @@ export default function NoteGraphPage() {
         <div className="extract-backdrop" onClick={e => { if (e.target === e.currentTarget && !extractLoading) { setShowExtract(false); setExtractContent('') } }}>
           <div className="extract-modal">
             <div className="extract-header">
-              <span>Extract Note</span>
+              <span>Extract a note with AI</span>
               <button className="btn-ghost btn-icon-sm" onClick={() => { setShowExtract(false); setExtractContent('') }} disabled={extractLoading}>
                 <span className="app-icon icon-close" />
               </button>
             </div>
-            <p className="extract-hint">Paste any content below — the AI will structure it into a new note node.</p>
+            <p className="extract-hint">Paste any content below — the AI will turn it into a new note.</p>
             <textarea
               className="extract-textarea"
               value={extractContent}
@@ -1138,11 +1111,12 @@ export default function NoteGraphPage() {
         isOpen={showManageTypes}
         tagsList={tagsList}
         relTypesList={relTypesList}
-        onAddTag={handleCreateTag}
-        onEditTag={handleEditTag}
+        nodesList={nodesList}
+        onCreateTag={createTag}
+        onUpdateTag={updateTag}
         onDeleteTag={handleDeleteTag}
-        onAddRelType={handleCreateRelType}
-        onEditRelType={handleEditRelType}
+        onCreateRelType={createRelType}
+        onUpdateRelType={updateRelType}
         onDeleteRelType={handleDeleteRelType}
         onClose={() => setShowManageTypes(false)}
       />
@@ -1273,7 +1247,7 @@ export default function NoteGraphPage() {
                   <ExtractIcon />Extract note with AI
                 </button>
                 <button role="menuitem" onClick={() => { setShowHeaderMenu(false); setShowManageTypes(true) }}>
-                  <span className="app-icon icon-gear" />Manage tags &amp; relationships
+                  <span className="app-icon icon-gear" />Tags &amp; relationships
                 </button>
                 <div className="header-more-sep" />
                 <button role="menuitem" onClick={() => { setShowHeaderMenu(false); handleExport() }}>

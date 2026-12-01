@@ -1,6 +1,6 @@
 {
   "name": "graphnotelm-desktop",
-  "version": "26.11.30d",
+  "version": "26.11.30h",
   "description": "GraphNoteLM Desktop Application",
   "main": "index.js",
   "scripts": {
