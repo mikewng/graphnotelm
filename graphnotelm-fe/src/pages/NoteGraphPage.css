@@ -2969,82 +2969,250 @@
 
 /* ── Metadata Sidebar ─────────────────────────────────────────────────────── */
 
-/* ── Flashcards (note editor) ───────────────────────────────────────────── */
-.flashcards-header {
+/* ── Flashcards under a note (NodeFlashcards) ───────────────────────────── */
+.nfc {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-family: var(--font-body);
+}
+
+.nfc-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
-.flashcards-review-btn {
-  padding: 3px 9px;
-  font-size: 11px;
+.nfc-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
 }
 
-.flashcard-list {
+.nfc-count {
+  min-width: 22px;
+  padding: 1px 7px;
+  border-radius: 10px;
+  background: var(--bg-3);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.nfc-head-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+.nfc-empty {
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--text-2);
+}
+
+.nfc-list {
   list-style: none;
-  margin: 0;
-  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
-.flashcard-item {
+.nfc-card {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  padding: 8px 10px;
+  gap: 12px;
+  padding: 12px 10px 12px 12px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--bg-2);
+  border-radius: 10px;
+  background: var(--bg);
 }
 
-.flashcard-item:has(.flashcard-form) { display: block; }
+.nfc-card.is-editing { display: block; border-color: color-mix(in oklch, var(--accent) 45%, var(--border)); }
 
-.flashcard-sides {
+.nfc-num {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--accent-2);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.nfc-sides {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  font-size: 12.5px;
-  line-height: 1.5;
+  gap: 6px;
+}
+
+.nfc-front {
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--text);
   white-space: pre-wrap;
   word-break: break-word;
 }
 
-.flashcard-front { color: var(--text); font-weight: 600; }
-.flashcard-back { color: var(--text-2); }
-
-.flashcard-item-actions {
+.nfc-back {
   display: flex;
-  gap: 2px;
-  flex-shrink: 0;
-  opacity: 0.6;
-  transition: opacity var(--t-fast);
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border-strong);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-2);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
-.flashcard-item:hover .flashcard-item-actions { opacity: 1; }
+.nfc-reveal {
+  padding: 3px 10px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
 
+.nfc-reveal:hover { background: var(--accent-2); border-color: var(--accent); }
+.nfc-reveal--hide { border-style: solid; border-color: transparent; color: var(--text-3); font-weight: 500; }
+.nfc-reveal--hide:hover { background: var(--hover); border-color: transparent; color: var(--text); }
+
+/* Edit / delete: always visible, so they can be found without hovering */
+.nfc-actions { display: flex; gap: 2px; flex-shrink: 0; }
+
+.nfc-icon-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+}
+
+.nfc-icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); border: none; }
+.nfc-icon-btn--danger:hover:not(:disabled) { background: color-mix(in oklch, var(--red) 14%, transparent); color: var(--red); }
+
+.nfc-confirm {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.nfc-add {
+  padding: 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 10px;
+}
+
+.nfc-add-btn {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 14px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.nfc-add-btn:hover { border-color: var(--accent); background: var(--accent-2); color: var(--accent); }
+
+/* Shared buttons for the flashcard section and the question/answer form */
+.flashcard-btn {
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-2);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.flashcard-btn:hover:not(:disabled) { background: var(--hover); border-color: var(--border-strong); }
+.flashcard-btn--quiet { background: transparent; border-color: transparent; color: var(--text-2); }
+.flashcard-btn--quiet:hover:not(:disabled) { color: var(--text); border-color: transparent; }
+.flashcard-btn--quiet.is-on { background: var(--accent-2); color: var(--accent); }
+.flashcard-btn--primary { background: var(--accent); border-color: var(--accent); color: var(--bg); font-weight: 600; }
+.flashcard-btn--primary:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); filter: brightness(1.08); }
+.flashcard-btn--primary:disabled { background: var(--bg-3); border-color: var(--border); color: var(--text-3); }
+.flashcard-btn--danger { background: color-mix(in oklch, var(--red) 15%, transparent); border-color: color-mix(in oklch, var(--red) 45%, transparent); color: var(--red); }
+.flashcard-btn--danger:hover:not(:disabled) { background: color-mix(in oklch, var(--red) 25%, transparent); border-color: var(--red); }
+
+/* Question / answer form (also used on the Flashcards screen) */
 .flashcard-form {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 10px;
+}
+
+.flashcard-form-field { display: flex; flex-direction: column; gap: 5px; }
+
+.flashcard-form-field label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-2);
 }
 
 .flashcard-form textarea {
   width: 100%;
   resize: vertical;
+  padding: 8px 10px;
+  border-radius: 8px;
   font-family: var(--font-body);
-  font-size: 12.5px;
+  font-size: 14px;
   line-height: 1.5;
 }
 
 .flashcard-form-actions {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
   gap: 6px;
+}
+
+.flashcard-form-hint {
+  margin-right: auto;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.flashcard-form-hint kbd {
+  padding: 1px 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  font-size: 10.5px;
+  color: var(--text-2);
 }
 
 /* ── Review count badge (header) ─────────────────────────────────────────── */

@@ -918,21 +918,6 @@ div.tb-tier-3 { display: flex; }
 
 /* Flashcards reuse their own component; give it the same section voice */
 .doc-section--flashcards { padding: 16px 20px 18px; }
-.doc-section--flashcards .field { gap: 10px; }
-.doc-section--flashcards .field-label {
-  font-family: var(--font-body);
-  font-size: 14.5px;
-  font-weight: 600;
-  text-transform: none;
-  letter-spacing: 0;
-  color: var(--text);
-}
-.doc-section--flashcards .hint { font-family: var(--font-body); font-size: 13px; line-height: 1.5; color: var(--text-2); }
-.doc-section--flashcards .flashcards-review-btn { font-family: var(--font-body); font-size: 12.5px; border-radius: 14px; padding: 4px 12px; }
-.doc-section--flashcards .flashcard-sides { font-family: var(--font-body); font-size: 13.5px; }
-.doc-section--flashcards .flashcard-item { border-radius: 8px; background: var(--bg); }
-.doc-section--flashcards .flashcard-form textarea { border-radius: 8px; font-size: 13.5px; }
-.doc-section--flashcards .flashcard-form-actions button { font-family: var(--font-body); border-radius: 14px; padding: 5px 14px; }
 
 /* ── Status bar ───────────────────────────────────────────────────────── */
 .doc-statusbar {
