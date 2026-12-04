@@ -47,6 +47,8 @@ namespace graphnotelm.Core.Services
             var graphData = graphDataResult.Value!;
             var folderId = Guid.NewGuid();
             var newFolder = createFolderRequest.ToFolderDefinition();
+            // New folders go to the end of the sidebar.
+            newFolder.Order = graphData.Folders.Count == 0 ? 0 : graphData.Folders.Values.Max(f => f.Order) + 1;
             graphData.Folders[folderId] = newFolder;
 
             try
@@ -114,6 +116,36 @@ namespace graphnotelm.Core.Services
             catch
             {
                 return Result<DeleteFolderResponse>.Fail("Failed to delete folder.");
+            }
+        }
+
+        public async Task<Result<ReorderFoldersResponse>> ReorderFolders(ReorderFoldersRequest request, Guid noteGraphId, CancellationToken ct)
+        {
+            var graphDataResult = await _noteGraphAccessService.GetAuthorizedGraphDataAsync(noteGraphId, ct);
+            if (!graphDataResult.Success)
+                return Result<ReorderFoldersResponse>.Fail(graphDataResult.Error!);
+
+            var graphData = graphDataResult.Value!;
+            var ids = request.FolderIds ?? new List<Guid>();
+
+            // The new order has to name every folder once: anything else means the client's
+            // list is out of date (a folder was added or deleted elsewhere).
+            if (ids.Count != graphData.Folders.Count
+                || ids.Distinct().Count() != ids.Count
+                || ids.Any(id => !graphData.Folders.ContainsKey(id)))
+                return Result<ReorderFoldersResponse>.Fail("The folder list has changed. Reload and try again.");
+
+            for (var i = 0; i < ids.Count; i++)
+                graphData.Folders[ids[i]].Order = i;
+
+            try
+            {
+                await _noteGraphRepository.SaveAsync(graphData);
+                return Result<ReorderFoldersResponse>.Ok(new ReorderFoldersResponse { FolderIds = ids });
+            }
+            catch
+            {
+                return Result<ReorderFoldersResponse>.Fail("Failed to reorder folders.");
             }
         }
 

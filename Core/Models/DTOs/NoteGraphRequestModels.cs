@@ -87,6 +87,13 @@ namespace graphnotelm.Core.Models.DTOs
         public string FolderColor { get; set; }
     }
 
+    // The graph's folders in their new sidebar order, first to last. Must list every
+    // folder exactly once, so a client working from a stale list can't drop or duplicate one.
+    public class ReorderFoldersRequest
+    {
+        public List<Guid> FolderIds { get; set; } = new();
+    }
+
     // Assigns a single node to a folder. A null FolderId removes it from any folder.
     public class MoveNodeToFolderRequest
     {

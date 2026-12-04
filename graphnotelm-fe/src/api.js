@@ -288,6 +288,9 @@ export const folderApi = {
     request(`/NoteGraph/id/${graphId}/folders/edit/${folderId}`, { method: 'PATCH', body: JSON.stringify(data) }),
   delete: (graphId, folderId) =>
     request(`/NoteGraph/id/${graphId}/folders/delete/${folderId}`, { method: 'DELETE' }),
+  // folderIds: every folder in the graph, in its new sidebar order
+  reorder: (graphId, folderIds) =>
+    request(`/NoteGraph/id/${graphId}/folders/order`, { method: 'PUT', body: JSON.stringify({ folderIds }) }),
   moveNode: (graphId, nodeId, folderId) =>
     request(`/NoteGraph/id/${graphId}/node/${nodeId}/folder`, { method: 'PUT', body: JSON.stringify({ folderId }) }),
   moveNodes: (graphId, nodeIds, folderId) =>

@@ -312,11 +312,11 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 0;
   min-height: 32px;
-  padding: 0 8px 0 4px;
+  padding: 0;
   border-radius: 8px;
-  cursor: pointer;
+  cursor: default;
   font-size: 13.5px;
   font-weight: 600;
   color: var(--text);
@@ -375,7 +375,38 @@
   background: var(--hover);
 }
 
-.folder-header:hover .folder-actions { display: flex; }
+.folder-header:hover .folder-actions,
+.folder-header:focus-within .folder-actions { display: flex; }
+
+/* The folder's name row is a button so it can be opened from the keyboard */
+.folder-toggle {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px 0 4px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.folder-toggle:hover { background: transparent; border: none; }
+.folder-toggle:focus-visible { outline-offset: -2px; }
+.folder-header[draggable="true"] { cursor: grab; }
+.folder-header[draggable="true"]:active { cursor: grabbing; }
+
+.folder-action-btn:disabled { opacity: 0.3; cursor: default; }
+.folder-action-btn:disabled:hover { background: transparent; color: var(--text-3); }
+
+/* Reordering: the folder being dragged fades, a line shows where it will land */
+.folder-section.is-dragging { opacity: 0.4; }
+.folder-section.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+.folder-section.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
 
 .folder-action-btn {
   width: 24px;
@@ -592,131 +623,7 @@
   font-style: italic;
 }
 
-/* ── Connections ────────────────────────────────────────────────────────── */
-.relations-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 24px;
-}
-
-.relation-col {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.arrow-glyph {
-  display: inline-block;
-  font-family: var(--font-ui);
-  width: 14px;
-}
-
-.arrow-out { color: var(--green); }
-.arrow-in  { color: var(--blue); }
-
-.relation-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-height: 28px;
-}
-
-.relation-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  font-size: 11.5px;
-  border-radius: 14px;
-  border: 1px solid;
-  cursor: pointer;
-  background: transparent;
-  transition: background var(--t-fast), transform var(--t-fast);
-}
-
-.relation-tag:hover { transform: translateY(-1px); }
-
-.relation-tag.outgoing { color: var(--rel-color, var(--green)); border-color: var(--rel-color, var(--green)); }
-.relation-tag.outgoing:hover { background: color-mix(in oklch, var(--rel-color, var(--green)) 10%, transparent); }
-
-.relation-tag.incoming { color: var(--rel-color, var(--blue)); border-color: var(--rel-color, var(--blue)); }
-.relation-tag.incoming:hover { background: color-mix(in oklch, var(--rel-color, var(--blue)) 10%, transparent); }
-
-.relation-tag .x {
-  opacity: 0.55;
-  line-height: 1;
-  display: flex;
-  align-items: center;
-}
-.relation-tag .x .app-icon { width: 9px; height: 9px; }
-.relation-tag .x:hover { opacity: 1; }
-
-.relation-empty {
-  font-size: 11px;
-  color: var(--text-3);
-  font-style: italic;
-  padding: 4px 0;
-}
-
-.connections-summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 11px;
-  color: var(--text-3);
-  font-variant-numeric: tabular-nums;
-}
-.connections-summary .arrow-in { margin-left: 6px; }
-
-.relation-group {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.relation-group-label {
-  font-size: 11px;
-  color: var(--rel-color, var(--text-2));
-}
-
-.connections-add {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-top: 14px;
-  border-top: 1px dashed var(--border);
-}
-
-/* Long titles are cut short; the hover preview shows the full title */
-.relation-tag-title {
-  max-width: 200px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* → / ← switch choosing which way a new connection points */
-.direction-toggle {
-  display: inline-flex;
-  flex-shrink: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  overflow: hidden;
-}
-
-.direction-toggle button {
-  padding: 4px 9px;
-  border: none;
-  border-radius: 0;
-  background: transparent;
-}
-
-.direction-toggle button + button { border-left: 1px solid var(--border); }
-.direction-toggle button:hover { background: var(--hover); }
-.direction-toggle button.active { background: var(--bg-3); }
-.direction-toggle button:not(.active) span { opacity: 0.4; }
-
-/* Hover preview for connection chips (portalled to <body>) */
+/* ── Note hover preview (connection chips, portalled to <body>) ─────────── */
 .node-preview-card {
   position: fixed;
   z-index: 500;
@@ -751,27 +658,6 @@
 @keyframes nodePreviewIn {
   from { opacity: 0; }
   to   { opacity: 1; }
-}
-
-.link-row {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-  align-items: center;
-}
-
-.link-row-source {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text);
-  padding: 4px 8px;
-  background: var(--bg-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 160px;
 }
 
 /* ── Note graph header ──────────────────────────────────────────────────── */

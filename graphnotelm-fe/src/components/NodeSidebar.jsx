@@ -33,6 +33,7 @@ const NodeSidebar = memo(function NodeSidebar({
   onEditFolder,
   onDeleteFolder,
   onMoveNodeToFolder,
+  onReorderFolders,
   pinnedNodeIds = new Set(),
 }) {
   const sessionKey = `sidebar-folders-${graphId}`
@@ -54,6 +55,10 @@ const NodeSidebar = memo(function NodeSidebar({
     } catch { return new Set() }
   })
   const [dragOverTarget, setDragOverTarget] = useState(null) // folderId | '__unfiled__' | null
+  // Reordering folders by dragging their header: which folder is moving, and where it would land.
+  const dragFolderIdRef = useRef(null)
+  const [draggingFolderId, setDraggingFolderId] = useState(null)
+  const [folderDrop, setFolderDrop] = useState(null) // { folderId, before } | null
   const [contextMenu, setContextMenu] = useState(null) // { nodeId, x, y }
   const contextMenuRef = useRef(null)
   const dragNodeIdRef = useRef(null)
@@ -113,7 +118,56 @@ const NodeSidebar = memo(function NodeSidebar({
     setDragOverTarget(null)
   }
 
+  // ── Folder reordering ──────────────────────────────────────────────────
+  function reorderedIds(movingId, targetId, before) {
+    const ids = foldersList.map(f => f.id).filter(fid => fid !== movingId)
+    const at = ids.indexOf(targetId) + (before ? 0 : 1)
+    ids.splice(at, 0, movingId)
+    return ids
+  }
+
+  function commitOrder(ids) {
+    const current = foldersList.map(f => f.id)
+    if (ids.some((fid, i) => fid !== current[i])) onReorderFolders?.(ids)
+  }
+
+  // Move up / Move down: the keyboard (and precise) way to reorder.
+  function moveFolder(folderId, delta) {
+    const ids = foldersList.map(f => f.id)
+    const from = ids.indexOf(folderId)
+    const to = from + delta
+    if (from < 0 || to < 0 || to >= ids.length) return
+    ids.splice(from, 1)
+    ids.splice(to, 0, folderId)
+    commitOrder(ids)
+  }
+
+  function handleFolderDragStart(e, folderId) {
+    e.stopPropagation()
+    dragFolderIdRef.current = folderId
+    setDraggingFolderId(folderId)
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData('application/x-graphnotelm-folder', folderId)
+  }
+
+  function handleFolderDragEnd() {
+    dragFolderIdRef.current = null
+    setDraggingFolderId(null)
+    setFolderDrop(null)
+  }
+
   function handleDragOver(e, target) {
+    // A folder being dragged: show where it would land instead of the "file a note here" highlight.
+    if (dragFolderIdRef.current) {
+      if (target === '__unfiled__' || target === dragFolderIdRef.current) { setFolderDrop(null); return }
+      e.preventDefault()
+      e.dataTransfer.dropEffect = 'move'
+      const header = e.currentTarget.querySelector('.folder-header') || e.currentTarget
+      const rect = header.getBoundingClientRect()
+      const before = e.clientY < rect.top + rect.height / 2
+      setFolderDrop(prev => (prev?.folderId === target && prev.before === before ? prev : { folderId: target, before }))
+      return
+    }
     e.preventDefault()
     e.dataTransfer.dropEffect = 'move'
     setDragOverTarget(target)
@@ -122,11 +176,19 @@ const NodeSidebar = memo(function NodeSidebar({
   function handleDragLeave(e) {
     if (!e.currentTarget.contains(e.relatedTarget)) {
       setDragOverTarget(null)
+      setFolderDrop(null)
     }
   }
 
   function handleDrop(e, target) {
     e.preventDefault()
+    const movingFolder = dragFolderIdRef.current
+    if (movingFolder) {
+      if (folderDrop && target !== '__unfiled__' && target !== movingFolder)
+        commitOrder(reorderedIds(movingFolder, target, folderDrop.before))
+      handleFolderDragEnd()
+      return
+    }
     const nodeId = dragNodeIdRef.current
     if (nodeId) {
       onMoveNodeToFolder(nodeId, target === '__unfiled__' ? null : target)
@@ -274,7 +336,7 @@ const NodeSidebar = memo(function NodeSidebar({
 
         <div className="node-list">
           {/* Named folder sections */}
-          {foldersList.map(folder => {
+          {foldersList.map((folder, folderIndex) => {
             const nodes = nodesByFolder[folder.id] || []
             if (search && nodes.length === 0) return null
             // While searching, folders open so their matches are visible.
@@ -283,31 +345,67 @@ const NodeSidebar = memo(function NodeSidebar({
             return (
               <div
                 key={folder.id}
-                className={`folder-section${isDragOver ? ' drag-over' : ''}`}
+                className={`folder-section${isDragOver ? ' drag-over' : ''}`
+                  + `${draggingFolderId === folder.id ? ' is-dragging' : ''}`
+                  + `${folderDrop?.folderId === folder.id ? (folderDrop.before ? ' drop-before' : ' drop-after') : ''}`}
                 onDragOver={e => handleDragOver(e, folder.id)}
                 onDragLeave={handleDragLeave}
                 onDrop={e => handleDrop(e, folder.id)}
               >
                 <div
                   className="folder-header"
-                  onClick={() => toggleFolder(folder.id)}
+                  draggable={!search && foldersList.length > 1}
+                  onDragStart={e => handleFolderDragStart(e, folder.id)}
+                  onDragEnd={handleFolderDragEnd}
+                  title={foldersList.length > 1 ? 'Drag to reorder' : undefined}
                 >
-                  <Chevron open={!isCollapsed} />
-                  <svg
-                    className="folder-icon"
-                    viewBox="0 0 16 16"
-                    fill="currentColor"
-                    width="13" height="13"
-                    style={folder.color ? { color: folder.color } : undefined}
+                  <button
+                    type="button"
+                    className="folder-toggle"
+                    onClick={() => toggleFolder(folder.id)}
+                    aria-expanded={!isCollapsed}
                   >
-                    <path d="M1 3.5A1.5 1.5 0 012.5 2h3.764a.5.5 0 01.447.276L7.5 4H13.5A1.5 1.5 0 0115 5.5v7A1.5 1.5 0 0113.5 14h-11A1.5 1.5 0 011 12.5v-9z"/>
-                  </svg>
-                  <span className="folder-name">{folder.name}</span>
-                  <span className="folder-count">{nodes.length}</span>
-                  <div className="folder-actions" onClick={e => e.stopPropagation()}>
+                    <Chevron open={!isCollapsed} />
+                    <svg
+                      className="folder-icon"
+                      viewBox="0 0 16 16"
+                      fill="currentColor"
+                      width="13" height="13"
+                      style={folder.color ? { color: folder.color } : undefined}
+                      aria-hidden="true"
+                    >
+                      <path d="M1 3.5A1.5 1.5 0 012.5 2h3.764a.5.5 0 01.447.276L7.5 4H13.5A1.5 1.5 0 0115 5.5v7A1.5 1.5 0 0113.5 14h-11A1.5 1.5 0 011 12.5v-9z"/>
+                    </svg>
+                    <span className="folder-name">{folder.name}</span>
+                    <span className="folder-count" aria-label={`${nodes.length} notes`}>{nodes.length}</span>
+                  </button>
+                  <div className="folder-actions">
+                    {foldersList.length > 1 && (
+                      <>
+                        <button
+                          className="folder-action-btn"
+                          title="Move up"
+                          aria-label={`Move ${folder.name} up`}
+                          onClick={() => moveFolder(folder.id, -1)}
+                          disabled={folderIndex === 0}
+                        >
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" width="13" height="13"><path d="M12 19V5M6 11l6-6 6 6" /></svg>
+                        </button>
+                        <button
+                          className="folder-action-btn"
+                          title="Move down"
+                          aria-label={`Move ${folder.name} down`}
+                          onClick={() => moveFolder(folder.id, 1)}
+                          disabled={folderIndex === foldersList.length - 1}
+                        >
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" width="13" height="13"><path d="M12 5v14M6 13l6 6 6-6" /></svg>
+                        </button>
+                      </>
+                    )}
                     <button
                       className="folder-action-btn"
                       title="Edit folder"
+                      aria-label={`Edit ${folder.name}`}
                       onClick={() => onEditFolder(folder.id)}
                     >
                       <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" width="11" height="11">
@@ -317,6 +415,7 @@ const NodeSidebar = memo(function NodeSidebar({
                     <button
                       className="folder-action-btn folder-action-btn--danger"
                       title="Delete folder"
+                      aria-label={`Delete ${folder.name}`}
                       onClick={() => onDeleteFolder(folder.id)}
                     >
                       <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" width="11" height="11">
@@ -342,10 +441,13 @@ const NodeSidebar = memo(function NodeSidebar({
             onDrop={e => handleDrop(e, '__unfiled__')}
           >
             {foldersList.length > 0 && (
-              <div
-                className="folder-header"
-                onClick={() => toggleFolder('__unfiled__')}
-              >
+              <div className="folder-header">
+                <button
+                  type="button"
+                  className="folder-toggle"
+                  onClick={() => toggleFolder('__unfiled__')}
+                  aria-expanded={!!search || expandedFolders.has('__unfiled__')}
+                >
                 <Chevron open={!!search || expandedFolders.has('__unfiled__')} />
                 <svg
                   className="folder-icon folder-icon--unfiled"
@@ -357,6 +459,7 @@ const NodeSidebar = memo(function NodeSidebar({
                 </svg>
                 <span className="folder-name">Unfiled</span>
                 <span className="folder-count">{unfiledNodes.length}</span>
+                </button>
               </div>
             )}
             {(foldersList.length === 0 || search || expandedFolders.has('__unfiled__')) && unfiledNodes.map(renderNodeItem)}

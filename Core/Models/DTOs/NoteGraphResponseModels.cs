@@ -141,6 +141,11 @@ namespace graphnotelm.Core.Models.DTOs
         public string FolderName { get; set; }
     }
 
+    public class ReorderFoldersResponse
+    {
+        public List<Guid> FolderIds { get; set; } = new();
+    }
+
     public class MoveNodeToFolderResponse
     {
         public Guid NodeId { get; set; }

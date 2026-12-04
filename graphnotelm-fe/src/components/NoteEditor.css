@@ -1025,3 +1025,391 @@ div.tb-tier-3 { display: flex; }
 
 /* Menus at the right end of the toolbar open leftwards so they stay on screen. */
 .tb-overflow .tb-menu { left: auto; right: 0; }
+
+/* ── Linked notes ─────────────────────────────────────────────────────────
+   A map of the note's neighbourhood, the links written as sentences, and a
+   sentence builder for adding one. */
+.doc-links-summary {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text-2);
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.doc-links-summary:hover { background: var(--hover); color: var(--text); border-color: var(--border-strong); }
+
+.lk-summary {
+  margin-left: auto;
+  font-size: 12.5px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.lk-body { gap: 20px; }
+
+/* Neighbourhood map: notes linking here | connectors | this note | connectors | notes it links to */
+.lk-map {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto minmax(0, 1fr);
+  align-items: center;
+  padding: 6px 4px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.lk-map-col {
+  height: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.lk-map-col--in { align-items: flex-end; }
+.lk-map-col--out { align-items: flex-start; }
+
+.lk-connectors { display: block; flex-shrink: 0; }
+
+.lk-map-note {
+  height: 36px;
+  margin: 2px 0;
+  max-width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-2);
+  color: var(--text);
+  font-family: var(--font-body);
+  text-align: left;
+  line-height: 1.25;
+}
+
+.lk-map-note--in { border-right: 3px solid var(--rel); align-items: flex-end; text-align: right; }
+.lk-map-note--out { border-left: 3px solid var(--rel); }
+.lk-map-note:hover { background: var(--hover); border-color: var(--border-strong); }
+.lk-map-note--in:hover { border-right-color: var(--rel); }
+.lk-map-note--out:hover { border-left-color: var(--rel); }
+
+.lk-map-verb {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--rel);
+  white-space: nowrap;
+}
+
+.lk-map-title {
+  max-width: 100%;
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lk-map-more,
+.lk-map-none {
+  padding: 0 10px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.lk-map-center {
+  max-width: 180px;
+  padding: 9px 14px;
+  border-radius: 20px;
+  background: var(--accent);
+  color: var(--bg);
+  font-family: var(--font-body);
+  font-size: 13.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 0 0 4px var(--accent-2);
+}
+
+/* The links, written as sentences */
+.lk-lists {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 18px;
+}
+
+.lk-group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+
+.lk-group-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.lk-dir {
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  font-size: 12px;
+}
+
+.lk-dir--out { background: color-mix(in oklch, var(--green) 18%, transparent); color: var(--green); }
+.lk-dir--in { background: color-mix(in oklch, var(--blue) 18%, transparent); color: var(--blue); }
+
+.lk-count {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: var(--bg-3);
+  font-size: 11.5px;
+  text-align: center;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.lk-empty { font-size: 13px; color: var(--text-3); }
+
+.lk-this { color: var(--text-3); white-space: nowrap; }
+.lk-verb { color: var(--rel); font-weight: 600; white-space: nowrap; }
+
+/* Filter box, shown once a note has many links */
+.lk-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--bg-3);
+  color: var(--text-3);
+  font-weight: 400;
+  cursor: text;
+}
+
+.lk-filter:focus-within { border-color: var(--border-strong); background: var(--bg); }
+
+.lk-filter input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-family: var(--font-body);
+  font-size: 13.5px;
+  color: var(--text);
+}
+
+.lk-filter input:focus { outline: none; }
+
+/* One relationship: a short sentence, then its notes as wrapping chips */
+.lk-rel {
+  padding: 8px 10px 10px;
+  border-left: 3px solid var(--rel);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.lk-rel + .lk-rel { margin-top: 2px; }
+
+.lk-rel-line {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin-bottom: 7px;
+  font-size: 13px;
+}
+
+.lk-rel-count {
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--bg-3);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.lk-rel-inverse { font-size: 12px; color: var(--text-3); }
+
+.lk-chips {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.lk-chip {
+  max-width: 100%;
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--bg-2);
+  overflow: hidden;
+}
+
+.lk-chip:hover { border-color: color-mix(in oklch, var(--rel) 60%, var(--border-strong)); }
+
+.lk-chip-open {
+  min-width: 0;
+  max-width: 220px;
+  padding: 3px 4px 3px 9px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lk-chip-open:hover { background: transparent; border: none; color: var(--accent); }
+
+.lk-chip-remove {
+  width: 24px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-3);
+}
+
+.lk-chip-remove:hover { background: color-mix(in oklch, var(--red) 16%, transparent); color: var(--red); border: none; }
+.lk-chip-open:focus-visible,
+.lk-chip-remove:focus-visible { outline-offset: -2px; }
+
+.lk-more {
+  height: 100%;
+  padding: 3px 10px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.lk-more:hover { color: var(--accent); border-color: var(--accent); background: var(--accent-2); }
+
+/* Sentence builder */
+.lk-builder {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 10px;
+}
+
+.lk-sentence {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.lk-this-token {
+  max-width: 200px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  background: var(--accent-2);
+  color: var(--accent);
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lk-slot { flex: 1 1 180px; min-width: 0; }
+.lk-slot--rel { flex: 0 1 170px; }
+.lk-slot .search-select { width: 100%; }
+.lk-slot .search-select-input { height: 34px; border-radius: 8px; font-family: var(--font-body); font-size: 13.5px; }
+.lk-slot .search-select-dropdown { font-family: var(--font-body); border-radius: 8px; }
+
+.lk-builder-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.lk-swap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  font-family: var(--font-body);
+  font-size: 13px;
+}
+
+.lk-swap:hover { background: var(--hover); color: var(--text); border-color: var(--border-strong); }
+
+.lk-preview {
+  flex: 1;
+  min-width: 160px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.lk-add {
+  height: 34px;
+  padding: 0 16px;
+  border: none;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--bg);
+  font-family: var(--font-body);
+  font-weight: 600;
+}
+
+.lk-add:hover:not(:disabled) { background: var(--accent); border: none; filter: brightness(1.08); }
+.lk-add:disabled { background: var(--bg-3); color: var(--text-3); }
+
+/* Jumping to Linked notes lands below the sticky top bar, not under it */
+.doc-section.lk { scroll-margin-top: 170px; }
+
+/* "+N more" / "Show fewer" in the neighbourhood map */
+button.lk-map-more {
+  height: 30px;
+  margin: 7px 0;
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  font-family: var(--font-body);
+  font-weight: 600;
+}
+
+button.lk-map-more:hover { color: var(--accent); border-color: var(--accent); background: var(--accent-2); }

@@ -182,8 +182,10 @@ export default function NoteGraphPage() {
   }
 
   function handleNoteChange(v) {
-    isUserEdit.current = true
     nodeNoteRef.current = v   // ref update — zero re-renders
+    // A draft isn't on the server yet; its text is sent when the note is created.
+    if (selectedNodeIdRef.current === DRAFT_ID) return
+    isUserEdit.current = true
     scheduleSave()
   }
 
@@ -191,7 +193,7 @@ export default function NoteGraphPage() {
     clearTimeout(autoSaveTimer.current)
     autoSaveTimer.current = setTimeout(async () => {
       const nodeId = selectedNodeIdRef.current
-      if (!nodeId || !isUserEdit.current) return
+      if (!nodeId || nodeId === DRAFT_ID || !isUserEdit.current) return
       isUserEdit.current = false
       setSaveStatus('saving')
       try {
@@ -463,7 +465,11 @@ export default function NoteGraphPage() {
   }, [graph?.nodes, selectedNodeId])
   const tagsList = useMemo(() => dictToArray(graph?.tags), [graph?.tags])
   const relTypesList = useMemo(() => dictToArray(graph?.relationships), [graph?.relationships])
-  const foldersList = useMemo(() => dictToArray(graph?.folders), [graph?.folders])
+  // Sidebar order; folders saved before ordering existed tie at 0 and keep creation order.
+  const foldersList = useMemo(() => dictToArray(graph?.folders)
+    .map((f, i) => ({ ...f, _created: i }))
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a._created - b._created),
+  [graph?.folders])
 
   if (!graph) return <div style={{ padding: 16 }}>{error || 'Loading...'}</div>
 
@@ -558,7 +564,7 @@ export default function NoteGraphPage() {
   }
 
   async function handleSaveNode() {
-    if (!selectedNodeId) return
+    if (!selectedNodeId || selectedNodeId === DRAFT_ID) return
     clearTimeout(autoSaveTimer.current)
     setSaveStatus('saving')
     try {
@@ -737,6 +743,21 @@ export default function NoteGraphPage() {
     } catch (err) { showError(err.message) }
   }
 
+  // Removes a link another note made to this one (the other note owns that edge).
+  async function handleRemoveIncomingConnection(sourceNodeId, relationshipId) {
+    if (selectedNodeId === DRAFT_ID) {
+      handleRemoveDraftIncoming(sourceNodeId)
+      return
+    }
+    try {
+      await noteNodeApi.removeRelationship(id, sourceNodeId, selectedNodeId, relationshipId)
+      updateNodeInGraph(sourceNodeId, node => ({
+        relationships: (node.relationships || [])
+          .filter(r => !(r.targetNodeId === selectedNodeId && r.relationshipId === relationshipId)),
+      }))
+    } catch (err) { showError(err.message) }
+  }
+
   // ── Folder CRUD + node assignment ─────────────────────────────────────────
   function handleCreateFolder() {
     setModal({
@@ -805,6 +826,22 @@ export default function NoteGraphPage() {
         } catch (err) { showError(err.message) }
       },
     })
+  }
+
+  // Shows the new folder order at once and puts it back if the server refuses it.
+  async function handleReorderFolders(folderIds) {
+    const previous = graph?.folders
+    setGraph(prev => ({
+      ...prev,
+      folders: Object.fromEntries(Object.entries(prev.folders || {})
+        .map(([fid, f]) => [fid, { ...f, order: folderIds.indexOf(fid) }])),
+    }))
+    try {
+      await folderApi.reorder(id, folderIds)
+    } catch (err) {
+      setGraph(prev => ({ ...prev, folders: previous }))
+      showError(err.message)
+    }
   }
 
   async function handleMoveNodeToFolder(nodeId, folderId) {
@@ -1096,6 +1133,7 @@ export default function NoteGraphPage() {
                 onAddConnection={handleAddConnection}
                 onAddInverseConnection={handleAddInverseConnection}
                 onRemoveConnection={handleRemoveConnection}
+                onRemoveIncoming={handleRemoveIncomingConnection}
                 onNavigate={navigateTo}
                 isPinned={selectedNodeId !== '__draft__' && pinnedNodeIds.has(selectedNodeId)}
                 onTogglePin={() => handleTogglePin(selectedNodeId)}
@@ -1284,6 +1322,7 @@ export default function NoteGraphPage() {
           onEditFolder={handleEditFolder}
           onDeleteFolder={handleDeleteFolder}
           onMoveNodeToFolder={handleMoveNodeToFolder}
+          onReorderFolders={handleReorderFolders}
           pinnedNodeIds={pinnedNodeIds}
         />
         <div className="main-content">
@@ -1358,6 +1397,7 @@ export default function NoteGraphPage() {
               onAddConnection={handleAddConnection}
               onAddInverseConnection={handleAddInverseConnection}
               onRemoveConnection={handleRemoveConnection}
+                onRemoveIncoming={handleRemoveIncomingConnection}
               onNavigate={navigateTo}
               onCreateNode={handleCreateNode}
               isPinned={selectedNodeId !== '__draft__' && pinnedNodeIds.has(selectedNodeId)}

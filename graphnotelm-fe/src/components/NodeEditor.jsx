@@ -16,22 +16,12 @@ import { getImageFiles, uploadAndInsertImages } from '../utils/imageUpload'
 import { useNodePreview, NodePreviewCard } from './NodePreview'
 import { formatDue } from '../utils/review'
 import NodeFlashcards from './NodeFlashcards'
+import NoteConnections from './NoteConnections'
 import './NoteEditor.css'
 
 const CONNECTIONS_OPEN_KEY = 'graphnotelm:connectionsOpen'
 const PAPER_KEY = 'graphnotelm:paperStyle'   // 'dark' | 'light'
 const WIDTH_KEY = 'graphnotelm:pageWidth'    // 'page' | 'wide'
-
-// Group edges by relationship type so each type's label is shown once rather than on every chip.
-function groupByRelType(edges) {
-  const groups = new Map()
-  for (const edge of edges) {
-    const key = edge.relTypeId || ''
-    if (!groups.has(key)) groups.set(key, [])
-    groups.get(key).push(edge)
-  }
-  return [...groups].map(([relTypeId, groupEdges]) => ({ relTypeId, edges: groupEdges }))
-}
 
 function findScrollParent(el) {
   let node = el?.parentElement
@@ -168,6 +158,7 @@ const NodeEditor = memo(function NodeEditor({
   onAddConnection,
   onAddInverseConnection,
   onRemoveConnection,
+  onRemoveIncoming,
   onNavigate,
   onCreateNode,
   onError,
@@ -359,12 +350,18 @@ const NodeEditor = memo(function NodeEditor({
     }
   }, [moreOpen])
 
-  // Connections section — collapsed by default; the choice carries across notes and sessions
-  const [connectionsOpen, setConnectionsOpen] = useState(() => localStorage.getItem(CONNECTIONS_OPEN_KEY) === 'true')
+  // Linked notes section — open unless you've closed it; the choice carries across notes and sessions
+  const [connectionsOpen, setConnectionsOpen] = useState(() => localStorage.getItem(CONNECTIONS_OPEN_KEY) !== 'false')
   function toggleConnections() {
     const next = !connectionsOpen
     setConnectionsOpen(next)
     localStorage.setItem(CONNECTIONS_OPEN_KEY, String(next))
+  }
+  const connectionsRef = useRef(null)
+  // The summary under the title opens the section and scrolls to it.
+  function jumpToConnections() {
+    if (!connectionsOpen) { setConnectionsOpen(true); localStorage.setItem(CONNECTIONS_OPEN_KEY, 'true') }
+    requestAnimationFrame(() => connectionsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
   }
 
   // 'out' adds this note → another; 'in' adds another note → this one
@@ -413,11 +410,6 @@ const NodeEditor = memo(function NodeEditor({
 
   function getNodeTitle(nodeId) { return graph.nodes?.[nodeId]?.title || nodeId }
   function getTagName(tagId) { return graph.tags?.[tagId]?.name || tagId }
-  function getRelTypeName(relTypeId) { return graph.relationships?.[relTypeId]?.name || relTypeId }
-  function getRelTypeInverse(relTypeId) {
-    const rel = graph.relationships?.[relTypeId]
-    return rel?.inverse || null
-  }
 
   const outgoing = useMemo(
     () => Object.entries(localRelDict).map(([targetNodeId, relTypeId]) => ({ targetNodeId, relTypeId })),
@@ -665,6 +657,17 @@ const NodeEditor = memo(function NodeEditor({
                     />
                   </div>
                 )}
+            <button
+              type="button"
+              className="doc-links-summary"
+              onClick={jumpToConnections}
+              title="Show linked notes"
+            >
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="6" cy="12" r="2.5" /><circle cx="18" cy="6" r="2.5" /><circle cx="18" cy="18" r="2.5" /><path d="M8.3 11l7.4-3.8M8.3 13l7.4 3.8" /></svg>
+              {outgoing.length + incoming.length === 0
+                ? 'No links'
+                : <>{outgoing.length} out · {incoming.length} in</>}
+            </button>
           </div>
 
           <div ref={editorContentRef} className="doc-body">
@@ -675,180 +678,31 @@ const NodeEditor = memo(function NodeEditor({
 
         <NoteSelectionMenu editor={editor} onInsertNodeRef={handleInsertNodeRef} />
 
-        {/* Connections — collapsible; the header keeps edge counts visible while closed */}
-        <section className="doc-section">
-          <button
-            type="button"
-            className="doc-section-toggle"
-            onClick={toggleConnections}
-            aria-expanded={connectionsOpen}
-          >
-            <span className={`doc-section-chevron${connectionsOpen ? ' open' : ''}`} aria-hidden="true">
-              <EditorIcon name="chevronDown" size={16} />
-            </span>
-            <span className="doc-section-title">Connections</span>
-            <span className="connections-summary" title={`${outgoing.length} outgoing, ${incoming.length} incoming`}>
-              <span className="arrow-out">→</span> {outgoing.length}
-              <span className="arrow-in">←</span> {incoming.length}
-            </span>
-          </button>
-
-          {connectionsOpen && (
-            <div className="doc-section-body">
-              <div className="relations-grid">
-
-                <div className="relation-col">
-                  <div className="doc-subhead">
-                    <span className="arrow-glyph arrow-out">→</span> This note points to
-                  </div>
-                  {outgoing.length === 0
-                    ? <span className="relation-empty">No outgoing connections</span>
-                    : groupByRelType(outgoing).map(({ relTypeId, edges }) => {
-                        const relColor = graph.relationships?.[relTypeId]?.color
-                        return (
-                          <div
-                            key={relTypeId}
-                            className="relation-group"
-                            style={relColor ? { '--rel-color': relColor } : undefined}
-                          >
-                            <div className="relation-group-label">{relTypeId ? getRelTypeName(relTypeId) : 'untyped'}</div>
-                            <div className="relation-list">
-                              {edges.map(r => (
-                                <div
-                                  key={r.targetNodeId}
-                                  className="relation-tag outgoing"
-                                  role="link"
-                                  tabIndex={0}
-                                  onClick={() => onNavigate(r.targetNodeId)}
-                                  onKeyDown={e => { if (e.key === 'Enter') onNavigate(r.targetNodeId) }}
-                                  onMouseEnter={e => nodePreview.show(r.targetNodeId, e.currentTarget)}
-                                  onMouseLeave={nodePreview.hide}
-                                >
-                                  <span className="relation-tag-title">{getNodeTitle(r.targetNodeId)}</span>
-                                  <span className="x" role="button" aria-label="Remove connection" onClick={e => { e.stopPropagation(); nodePreview.hide(); onRemoveConnection(r.targetNodeId) }}><span className="app-icon icon-close" /></span>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        )
-                      })
-                  }
-                </div>
-
-                <div className="relation-col">
-                  <div className="doc-subhead">
-                    <span className="arrow-glyph arrow-in">←</span> Points to this note
-                  </div>
-                  {incoming.length === 0
-                    ? <span className="relation-empty">Nothing points here yet</span>
-                    : groupByRelType(incoming).map(({ relTypeId, edges }) => {
-                        const relColor = graph.relationships?.[relTypeId]?.color
-                        return (
-                          <div
-                            key={relTypeId}
-                            className="relation-group"
-                            style={relColor ? { '--rel-color': relColor } : undefined}
-                          >
-                            <div className="relation-group-label">
-                              {relTypeId ? (getRelTypeInverse(relTypeId) || getRelTypeName(relTypeId)) : 'untyped'}
-                            </div>
-                            <div className="relation-list">
-                              {edges.map(r => (
-                                <div
-                                  key={r.sourceNodeId}
-                                  className="relation-tag incoming"
-                                  role="link"
-                                  tabIndex={0}
-                                  onClick={() => onNavigate(r.sourceNodeId)}
-                                  onKeyDown={e => { if (e.key === 'Enter') onNavigate(r.sourceNodeId) }}
-                                  onMouseEnter={e => nodePreview.show(r.sourceNodeId, e.currentTarget)}
-                                  onMouseLeave={nodePreview.hide}
-                                >
-                                  <span className="relation-tag-title">{getNodeTitle(r.sourceNodeId)}</span>
-                                  {isDraft && <span className="x" role="button" aria-label="Remove connection" onClick={e => { e.stopPropagation(); nodePreview.hide(); onRemoveDraftIncoming(r.sourceNodeId) }}><span className="app-icon icon-close" /></span>}
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        )
-                      })
-                  }
-                </div>
-
-              </div>
-
-              <div className="connections-add">
-                <div className="doc-subhead">Add a connection</div>
-                <div className="link-row">
-                  <div className="direction-toggle" role="group" aria-label="Connection direction">
-                    <button
-                      type="button"
-                      className={connDirection === 'out' ? 'active' : ''}
-                      onClick={() => setConnDirection('out')}
-                      title="From this note to another"
-                      aria-pressed={connDirection === 'out'}
-                    >
-                      <span className="arrow-out">→</span>
-                    </button>
-                    <button
-                      type="button"
-                      className={connDirection === 'in' ? 'active' : ''}
-                      onClick={() => setConnDirection('in')}
-                      title="From another note to this one"
-                      aria-pressed={connDirection === 'in'}
-                    >
-                      <span className="arrow-in">←</span>
-                    </button>
-                  </div>
-                  {connDirection === 'out' ? (
-                    <>
-                      <span className="link-row-source">{nodeTitle || '(untitled)'}</span>
-                      <SearchSelect
-                        key="out-rel"
-                        value={connRelType}
-                        onChange={setConnRelType}
-                        options={relTypesList.map(r => ({ id: r.id, label: r.name }))}
-                        placeholder="connects to..."
-                      />
-                      <SearchSelect
-                        key="out-target"
-                        value={connTarget}
-                        onChange={setConnTarget}
-                        options={nodesList
-                          .filter(n => n.id !== selectedNodeId && !localRelDict[n.id])
-                          .map(n => ({ id: n.id, label: n.title || '(untitled)' }))}
-                        placeholder="target note..."
-                      />
-                      <button className="doc-add-btn" onClick={onAddConnection}>Add</button>
-                    </>
-                  ) : (
-                    <>
-                      <SearchSelect
-                        key="in-source"
-                        value={connInverseTarget}
-                        onChange={setConnInverseTarget}
-                        options={nodesList
-                          .filter(n => n.id !== selectedNodeId && !incoming.some(r => r.sourceNodeId === n.id))
-                          .map(n => ({ id: n.id, label: n.title || '(untitled)' }))}
-                        placeholder="source note..."
-                      />
-                      <SearchSelect
-                        key="in-rel"
-                        value={connInverseRelType}
-                        onChange={setConnInverseRelType}
-                        options={relTypesList.map(r => ({ id: r.id, label: r.name }))}
-                        placeholder="connects to..."
-                      />
-                      <span className="link-row-source">{nodeTitle || '(untitled)'}</span>
-                      <button className="doc-add-btn" onClick={onAddInverseConnection}>Add</button>
-                    </>
-                  )}
-                </div>
-                {relTypesList.length === 0 && <p className="hint">Add relationship types under ⋯ › Tags &amp; relationships in the top bar.</p>}
-              </div>
-            </div>
-          )}
-        </section>
+        <NoteConnections
+          ref={connectionsRef}
+          graph={graph}
+          selectedNodeId={selectedNodeId}
+          nodeTitle={nodeTitle}
+          isDraft={isDraft}
+          outgoing={outgoing}
+          incoming={incoming}
+          nodesList={nodesList}
+          relTypesList={relTypesList}
+          localRelDict={localRelDict}
+          connTarget={connTarget} setConnTarget={setConnTarget}
+          connRelType={connRelType} setConnRelType={setConnRelType}
+          connInverseTarget={connInverseTarget} setConnInverseTarget={setConnInverseTarget}
+          connInverseRelType={connInverseRelType} setConnInverseRelType={setConnInverseRelType}
+          direction={connDirection} setDirection={setConnDirection}
+          onAddConnection={onAddConnection}
+          onAddInverseConnection={onAddInverseConnection}
+          onRemoveConnection={onRemoveConnection}
+          onRemoveIncoming={onRemoveIncoming || ((sourceId) => isDraft && onRemoveDraftIncoming(sourceId))}
+          onNavigate={onNavigate}
+          preview={nodePreview}
+          open={connectionsOpen}
+          onToggle={toggleConnections}
+        />
 
         {!isDraft && (
           <section className="doc-section doc-section--flashcards">

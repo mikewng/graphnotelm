@@ -62,6 +62,16 @@ namespace graphnotelm.API
             return Result<DeleteFolderResponse>.Ok(response.Value);
         }
 
+        [HttpPut("id/{noteGraphId:guid}/folders/order")]
+        public async Task<ActionResult<Result<ReorderFoldersResponse>>> ReorderFolders([FromBody] ReorderFoldersRequest request, Guid noteGraphId, CancellationToken ct)
+        {
+            var response = await _graphFolderService.ReorderFolders(request, noteGraphId, ct);
+            if (!response.Success || response.Value == null)
+                return BadRequest(Result<ReorderFoldersResponse>.Fail(response.Error ?? "Failed to reorder folders."));
+
+            return Result<ReorderFoldersResponse>.Ok(response.Value);
+        }
+
         [HttpPut("id/{noteGraphId:guid}/node/{nodeId:guid}/folder")]
         public async Task<ActionResult<Result<MoveNodeToFolderResponse>>> MoveNodeToFolder([FromBody] MoveNodeToFolderRequest request, Guid noteGraphId, Guid nodeId, CancellationToken ct)
         {

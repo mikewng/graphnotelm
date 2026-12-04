@@ -90,6 +90,79 @@ namespace graphnotelm.Tests
         }
 
         [Fact]
+        public async Task CreateFolder_GoesToTheEndOfTheOrder()
+        {
+            var document = AuthorizeFullDocument();
+            document.Folders[Guid.NewGuid()] = new FolderDefinition { Name = "A", Order = 0 };
+            document.Folders[Guid.NewGuid()] = new FolderDefinition { Name = "B", Order = 4 };
+
+            var result = await _service.CreateFolderByGraphId(
+                new CreateFolderRequest { FolderName = "C", FolderColor = "#123" }, _graphId, CancellationToken.None);
+
+            Assert.True(result.Success);
+            Assert.Equal(5, document.Folders[result.Value!.Id].Order);
+        }
+
+        [Fact]
+        public async Task ReorderFolders_AssignsPositionsInTheGivenOrder()
+        {
+            var document = AuthorizeFullDocument();
+            var a = Guid.NewGuid(); var b = Guid.NewGuid(); var c = Guid.NewGuid();
+            document.Folders[a] = new FolderDefinition { Name = "A" };
+            document.Folders[b] = new FolderDefinition { Name = "B" };
+            document.Folders[c] = new FolderDefinition { Name = "C" };
+
+            var result = await _service.ReorderFolders(
+                new ReorderFoldersRequest { FolderIds = new() { c, a, b } }, _graphId, CancellationToken.None);
+
+            Assert.True(result.Success);
+            Assert.Equal(new[] { c, a, b }, result.Value!.FolderIds);
+            Assert.Equal(0, document.Folders[c].Order);
+            Assert.Equal(1, document.Folders[a].Order);
+            Assert.Equal(2, document.Folders[b].Order);
+            _graphRepoMock.Verify(r => r.SaveAsync(document), Times.Once);
+        }
+
+        [Theory]
+        [InlineData("missing")]
+        [InlineData("unknown")]
+        [InlineData("duplicate")]
+        public async Task ReorderFolders_RejectsAStaleOrIncompleteList(string problem)
+        {
+            var document = AuthorizeFullDocument();
+            var a = Guid.NewGuid(); var b = Guid.NewGuid();
+            document.Folders[a] = new FolderDefinition { Name = "A", Order = 0 };
+            document.Folders[b] = new FolderDefinition { Name = "B", Order = 1 };
+            var ids = problem switch
+            {
+                "missing" => new List<Guid> { b },
+                "unknown" => new List<Guid> { b, Guid.NewGuid() },
+                _ => new List<Guid> { b, b },
+            };
+
+            var result = await _service.ReorderFolders(
+                new ReorderFoldersRequest { FolderIds = ids }, _graphId, CancellationToken.None);
+
+            Assert.False(result.Success);
+            Assert.Equal("The folder list has changed. Reload and try again.", result.Error);
+            Assert.Equal(0, document.Folders[a].Order);   // nothing changed
+            Assert.Equal(1, document.Folders[b].Order);
+            _graphRepoMock.Verify(r => r.SaveAsync(It.IsAny<NoteGraphDocument>()), Times.Never);
+        }
+
+        [Fact]
+        public async Task ReorderFolders_AccessDenied_Fails()
+        {
+            _accessMock.Setup(a => a.GetAuthorizedGraphDataAsync(_graphId, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Result<NoteGraphDocument>.Fail("denied"));
+
+            var result = await _service.ReorderFolders(new ReorderFoldersRequest(), _graphId, CancellationToken.None);
+
+            Assert.False(result.Success);
+            Assert.Equal("denied", result.Error);
+        }
+
+        [Fact]
         public async Task EditFolder_UnknownFolder_Fails()
         {
             AuthorizeFullDocument();

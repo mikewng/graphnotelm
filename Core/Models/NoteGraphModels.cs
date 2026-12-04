@@ -67,6 +67,9 @@
     {
         public string Name { get; set; } = string.Empty;
         public string Color { get; set; } = string.Empty;
+        // Position in the sidebar, lowest first. Folders saved before ordering existed
+        // all read as 0 and keep the order they were created in.
+        public int Order { get; set; }
     }
 
     public class RelationshipDefinition
