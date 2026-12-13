@@ -289,8 +289,7 @@ namespace graphnotelm.Core.Services
                 var newDocument = document.ToNoteGraphDocument(newMetadata.Id, _currentUser.UserId);
 
                 await _noteGraphRepository.SaveAsync(newDocument);
-                foreach (var node in document.Nodes.Values)
-                    await _noteNodeRepository.SaveAsync(newMetadata.Id, node);
+                await _noteNodeRepository.SaveManyAsync(newMetadata.Id, document.Nodes.Values);
 
                 // Node ids are kept within the new graph, but cards get fresh ids so the same
                 // file can be imported more than once.

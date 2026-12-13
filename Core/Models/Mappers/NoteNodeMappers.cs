@@ -54,13 +54,6 @@ namespace graphnotelm.Core.Models.Mappers
         [MapperIgnoreSource(nameof(NoteNode.Relationships))]
         [MapperIgnoreSource(nameof(NoteNode.Tags))]
         [MapperIgnoreSource(nameof(NoteNode.FolderId))]
-        public static partial PinnedNodeResult ToPinnedNodeResult(this NoteNode node);
-
-        [MapperIgnoreSource(nameof(NoteNode.Note))]
-        [MapperIgnoreSource(nameof(NoteNode.Metadata))]
-        [MapperIgnoreSource(nameof(NoteNode.Relationships))]
-        [MapperIgnoreSource(nameof(NoteNode.Tags))]
-        [MapperIgnoreSource(nameof(NoteNode.FolderId))]
         public static partial NodeSearchResult ToNodeSearchResult(this NoteNode node, string snippet, bool matchedTitle, bool matchedNote);
 
         [MapperIgnoreSource(nameof(NoteNode.Note))]

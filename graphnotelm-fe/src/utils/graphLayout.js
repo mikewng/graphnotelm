@@ -424,6 +424,8 @@ function* settleSteps(simulation) {
 function* settleUntangledSteps(simulation, nodes, links, { outOfTime, rounds, reheat }) {
   simulation.stop()
   yield* settleSteps(simulation)
+  // Past MAX_NODES untangling doesn't run, so scoring the layout (O(edges²)) would be wasted.
+  if (nodes.length > MAX_NODES) return null
   const snapshot = () => nodes.map(d => [d.x, d.y])
   let best = snapshot()
   let bestScore = layoutScore(measureLayout(nodes, links))

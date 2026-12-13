@@ -289,10 +289,8 @@ namespace graphnotelm.Core.Services
             if (!metadataResult.Success)
                 return Result<GetPinnedNodesResponse>.Fail(metadataResult.Error!);
 
-            var nodes = await _noteNodeRepository.GetAllByGraphIdAsync(noteGraphId, ct);
-            var pinned = nodes
-                .Where(n => n.Metadata.IsPinned)
-                .Select(n => n.ToPinnedNodeResult())
+            var pinned = (await _noteNodeRepository.GetPinnedTitlesAsync(noteGraphId, ct))
+                .Select(n => new PinnedNodeResult { Id = n.Id, Title = n.Title })
                 .ToList();
 
             return Result<GetPinnedNodesResponse>.Ok(new GetPinnedNodesResponse { Nodes = pinned });

@@ -40,6 +40,8 @@
         public Guid? FolderId { get; set; }
     }
 
+    public record NodeTitle(Guid Id, string Title);
+
     public class NoteNodeMetadata
     {
         // The user's self-rating. Once the note has been reviewed, measured confidence

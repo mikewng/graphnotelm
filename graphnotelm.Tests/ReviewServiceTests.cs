@@ -38,6 +38,12 @@ namespace graphnotelm.Tests
                 .ReturnsAsync(() => _cards.ToList());
             _cardRepoMock.Setup(r => r.GetByIdAsync(_document.Id, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((Guid _, Guid cardId, CancellationToken _) => _cards.FirstOrDefault(c => c.Id == cardId));
+            _accessMock.Setup(a => a.GetAuthorizedGraphDataAsync(_document.Id, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Result<NoteGraphDocument>.Ok(_document));
+            _nodeRepoMock.Setup(r => r.GetMemoryStatesAsync(_document.Id, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => _document.Nodes.Values.ToDictionary(n => n.Id, n => n.Metadata.Memory));
+            _cardRepoMock.Setup(r => r.GetNodeIdsWithCardsAsync(_document.Id, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => _cards.Select(c => c.NodeId).ToHashSet());
         }
 
         private NoteNode AddNode(string title, float selfRating = 0, DateTime? dueAt = null)
@@ -114,11 +120,35 @@ namespace graphnotelm.Tests
         public async Task GetSummary_ReturnsTheQueueCounts()
         {
             AddNode("Due", dueAt: _time.Now.AddDays(-1));
-            AddCard(AddNode("New"));
+            AddNode("Due now", dueAt: _time.Now);
+            AddCard(AddNode("NotYet", dueAt: _time.Now.AddDays(1)));
+            AddNode("NoCards");
+            foreach (var title in new[] { "New 1", "New 2", "New 3" })
+                AddCard(AddNode(title));
+            AddCard(TestData.NewNode("Card on a note outside the graph"));
 
-            var result = await _service.GetSummary(_document.Id, new ReviewQueueRequest(), CancellationToken.None);
+            foreach (var newLimit in new[] { 0, 2, FlashcardLimits.DefaultNewPerSession })
+            {
+                var request = new ReviewQueueRequest { NewLimit = newLimit };
+                var summary = (await _service.GetSummary(_document.Id, request, CancellationToken.None)).Value!;
+                var queue = (await Queue(newLimit)).Value!;
 
-            Assert.Equal((1, 1), (result.Value!.DueCount, result.Value.NewCount));
+                Assert.Equal((2, Math.Min(newLimit, 3)), (summary.DueCount, summary.NewCount));
+                Assert.Equal((queue.DueCount, queue.NewCount), (summary.DueCount, summary.NewCount));
+            }
+        }
+
+        [Fact]
+        public async Task GetSummary_AccessDenied_Fails()
+        {
+            var otherGraph = Guid.NewGuid();
+            _accessMock.Setup(a => a.GetAuthorizedMetadataAsync(otherGraph, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Result<NoteGraphMetadata>.Fail("UserId mismatch."));
+
+            var result = await _service.GetSummary(otherGraph, new ReviewQueueRequest(), CancellationToken.None);
+
+            Assert.False(result.Success);
+            _nodeRepoMock.Verify(r => r.GetMemoryStatesAsync(otherGraph, It.IsAny<CancellationToken>()), Times.Never);
         }
 
         [Fact]

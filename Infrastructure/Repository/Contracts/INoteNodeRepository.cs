@@ -10,6 +10,10 @@ namespace graphnotelm.Infrastructure.Repository.Contracts
         public Task SaveAsync(Guid noteGraphId, NoteNode node);
         public Task SaveManyAsync(Guid noteGraphId, IEnumerable<NoteNode> nodes);
         public Task DeleteAsync(Guid noteGraphId, Guid nodeId);
+        // Ids and titles of the graph's pinned nodes, ordered by id.
+        public Task<List<NodeTitle>> GetPinnedTitlesAsync(Guid noteGraphId, CancellationToken ct = default);
+        // Every node's memory state, null for nodes never reviewed.
+        public Task<Dictionary<Guid, MemoryState?>> GetMemoryStatesAsync(Guid noteGraphId, CancellationToken ct = default);
 
         // Skeleton nodes carry an empty Note. They exist so read-heavy paths can skip
         // loading note bodies — never pass a skeleton back into SaveAsync/SaveManyAsync,

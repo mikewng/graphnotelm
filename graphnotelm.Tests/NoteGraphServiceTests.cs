@@ -429,7 +429,7 @@ namespace graphnotelm.Tests
                 new CreateGraphFromTextRequest { Content = "content" }, CancellationToken.None);
 
             Assert.True(result.Success);
-            _nodeRepoMock.Verify(r => r.SaveAsync(It.IsAny<Guid>(), node), Times.Once);
+            _nodeRepoMock.Verify(r => r.SaveManyAsync(It.IsAny<Guid>(), It.Is<IEnumerable<NoteNode>>(nodes => nodes.Single() == node)), Times.Once);
         }
 
         // ---------- ImportNoteGraphFromJSON ----------
@@ -467,7 +467,7 @@ namespace graphnotelm.Tests
             Assert.NotNull(savedDocument);
             Assert.Equal(_userId, savedDocument!.UserId);
             Assert.True(savedDocument.Tags.ContainsKey(tagId));
-            _nodeRepoMock.Verify(r => r.SaveAsync(savedDocument.Id, node), Times.Once);
+            _nodeRepoMock.Verify(r => r.SaveManyAsync(savedDocument.Id, It.Is<IEnumerable<NoteNode>>(nodes => nodes.Single() == node)), Times.Once);
             _flashcardRepoMock.Verify(r => r.SaveManyAsync(It.IsAny<IEnumerable<Flashcard>>(), It.IsAny<CancellationToken>()), Times.Never);
         }
 

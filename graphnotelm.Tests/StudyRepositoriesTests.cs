@@ -178,5 +178,86 @@ namespace graphnotelm.Tests
             Assert.Null(legacy.Metadata.Memory);
             Assert.Equal(6f, legacy.Metadata.UserConfidenceRate);
         }
+
+        [Fact]
+        public async Task NoteNodes_MemoryStatesMatchTheFullRead_AndAreScopedToTheGraph()
+        {
+            var repo = new SQLiteNoteNodeRepository(_configuration);
+            var reviewed = TestData.NewNode("Reviewed");
+            reviewed.Metadata.Memory = new MemoryState
+            {
+                Stability = 1 / 3.0, Difficulty = 4.2, LastReviewedAt = Now, DueAt = Now.AddDays(1.5), Reviews = 2, Lapses = 1
+            };
+            var unreviewed = TestData.NewNode("Unreviewed");
+            await repo.SaveManyAsync(_graphId, new[] { reviewed, unreviewed });
+            await repo.SaveAsync(Guid.NewGuid(), TestData.NewNode("Other graph"));
+
+            var states = await repo.GetMemoryStatesAsync(_graphId);
+
+            Assert.Equal(new[] { reviewed.Id, unreviewed.Id }.Order(), states.Keys.Order());
+            Assert.Null(states[unreviewed.Id]);
+            var full = (await repo.GetByIdAsync(_graphId, reviewed.Id))!.Metadata.Memory!;
+            var state = states[reviewed.Id]!;
+            Assert.Equal(
+                (full.Stability, full.Difficulty, full.LastReviewedAt, full.DueAt, full.Reviews, full.Lapses, full.DueAt.Kind),
+                (state.Stability, state.Difficulty, state.LastReviewedAt, state.DueAt, state.Reviews, state.Lapses, state.DueAt.Kind));
+            Assert.Equal(1 / 3.0, state.Stability);
+        }
+
+        [Fact]
+        public async Task Flashcards_NodeIdsWithCardsAreDistinctAndScopedToTheGraph()
+        {
+            var repo = new SQLiteFlashcardRepository(_configuration);
+            var nodeA = Guid.NewGuid();
+            var nodeB = Guid.NewGuid();
+            await repo.SaveManyAsync(new[] { NewCard(nodeA, "A1"), NewCard(nodeA, "A2"), NewCard(nodeB, "B"), NewCard(Guid.NewGuid(), "Other", graphId: Guid.NewGuid()) });
+
+            var nodeIds = await repo.GetNodeIdsWithCardsAsync(_graphId);
+
+            Assert.Equal(new[] { nodeA, nodeB }.Order(), nodeIds.Order());
+        }
+
+        [Fact]
+        public async Task NoteNodes_SaveManyStoresEveryField()
+        {
+            var repo = new SQLiteNoteNodeRepository(_configuration);
+            var target = TestData.NewNode("Target");
+            var node = TestData.NewNode("Source", "<p>body</p>");
+            node.Metadata.UserConfidenceRate = 7;
+            node.Metadata.IsPinned = true;
+            node.FolderId = Guid.NewGuid();
+            node.Tags.Add(Guid.NewGuid());
+            node.Relationships.Add(new NodeRelationship { TargetNodeId = target.Id, RelationshipId = Guid.NewGuid() });
+
+            await repo.SaveManyAsync(_graphId, new[] { node, target });
+
+            var stored = await repo.GetByIdAsync(_graphId, node.Id);
+            Assert.Equal(("Source", "<p>body</p>", 7f, true, node.FolderId), (stored!.Title, stored.Note, stored.Metadata.UserConfidenceRate, stored.Metadata.IsPinned, stored.FolderId));
+            Assert.Equal(node.Tags, stored.Tags);
+            Assert.Equal((target.Id, node.Relationships[0].RelationshipId), (stored.Relationships.Single().TargetNodeId, stored.Relationships.Single().RelationshipId));
+            Assert.Equal(2, (await repo.GetAllByGraphIdAsync(_graphId)).Count);
+        }
+
+        [Fact]
+        public async Task NoteNodes_PinnedTitlesListOnlyThisGraphsPinnedNodesInIdOrder()
+        {
+            var repo = new SQLiteNoteNodeRepository(_configuration);
+            var pinned = Enumerable.Range(0, 3).Select(i => TestData.NewNode($"Pinned {i}")).ToList();
+            pinned.ForEach(n => n.Metadata.IsPinned = true);
+            var unpinned = TestData.NewNode("Unpinned");
+            var elsewhere = TestData.NewNode("Other graph");
+            elsewhere.Metadata.IsPinned = true;
+            await repo.SaveManyAsync(_graphId, pinned.Append(unpinned));
+            await repo.SaveAsync(Guid.NewGuid(), elsewhere);
+
+            var titles = await repo.GetPinnedTitlesAsync(_graphId);
+
+            var expected = pinned.OrderBy(n => n.Id.ToString(), StringComparer.Ordinal).Select(n => new NodeTitle(n.Id, n.Title));
+            Assert.Equal(expected, titles);
+
+            pinned[0].Metadata.IsPinned = false;
+            await repo.SaveAsync(_graphId, pinned[0]);
+            Assert.DoesNotContain(await repo.GetPinnedTitlesAsync(_graphId), t => t.Id == pinned[0].Id);
+        }
     }
 }

@@ -1555,12 +1555,13 @@
   stroke-width: calc(3.5px / var(--gk, 1));
 }
 /* Labels that would overlap are hidden, but always show for the notes you're looking at */
-.graph-node text.graph-node-label.is-hidden { opacity: 0; }
+/* visibility, not opacity: a hidden label then costs no paint at all */
+.graph-node text.graph-node-label.is-hidden { visibility: hidden; }
 .graph-node.selected text.graph-node-label,
 .graph-node.focused text.graph-node-label,
 .graph-node.neighbor text.graph-node-label,
 .graph-node.search-match text.graph-node-label,
-.graph-node:focus-visible text.graph-node-label { opacity: 1; }
+.graph-node:focus-visible text.graph-node-label { visibility: visible; }
 .graph-node.focused text.graph-node-label { font-weight: 700; }
 
 /* While a note is hovered, everything it isn't directly linked to fades. :where() keeps this
@@ -1584,18 +1585,27 @@
 }
 
 /* Edges rest faded and come to full color when hovered, or when a hovered node reaches them.
-   opacity rather than stroke-opacity so the arrowhead fades with the line. The ego/search/study
-   dimmed rules further down share this specificity and come later, so they still win. */
+   They fade with stroke-opacity, never opacity: an element opacity on each of thousands of
+   links makes Chromium paint every one into its own layer, every frame. The arrowhead can't
+   follow stroke-opacity, so each state names its own marker in --arrow (rest, lit, dim, each
+   with that state's opacity). The ego/search/study dimmed rules further down share this
+   specificity and come later, so they still win. */
 .graph-link {
-  opacity: var(--link-rest, 0.38);
+  stroke-opacity: var(--link-rest, 0.38);
   fill: none;
-  transition: opacity var(--t-med);
+  --arrow: url(#arrow-rest);
 }
+.graph-link:not(.two-way) { marker-end: var(--arrow); }
 /* Large graphs rest fainter so the structure doesn't turn to mush */
 .graph-svg.is-dense { --link-rest: 0.2; }
 .graph-link.highlighted,
-.graph-link.lit { opacity: 1; }
-.graph-svg.is-hovering :where(.graph-link:not(.lit)) { opacity: 0.06; }
+.graph-link.lit { stroke-opacity: 1; --arrow: url(#arrow-lit); }
+.graph-svg.is-hovering :where(.graph-link:not(.lit)) { stroke-opacity: 0.06; --arrow: url(#arrow-dim); }
+
+/* Arrowheads take their link's colour */
+.graph-arrow path { fill: context-stroke; }
+.graph-arrow--rest path { fill-opacity: var(--link-rest, 0.38); }
+.graph-arrow--dim path { fill-opacity: 0.06; }
 
 .level-line {
   stroke: var(--border);
@@ -2185,7 +2195,7 @@
 .graph-search::placeholder { color: var(--text-3); }
 
 .graph-node.ego-dimmed { opacity: 0.08; pointer-events: none; }
-.graph-link.ego-dimmed { opacity: 0.04; }
+.graph-link.ego-dimmed { stroke-opacity: 0.04; --arrow: url(#arrow-dim); }
 
 .graph-node.search-match circle {
   stroke-width: 2.5px;
@@ -2193,12 +2203,12 @@
 }
 
 .graph-node.search-dimmed { opacity: 0.12; }
-.graph-link.search-dimmed { opacity: 0.05; }
+.graph-link.search-dimmed { stroke-opacity: 0.05; --arrow: url(#arrow-dim); }
 
 /* Study path highlight — node stroke and fill colors are inline, so roles use width, glow and dashes */
 .graph-node.study-dimmed { opacity: 0.15; }
-.graph-link.study-dimmed { opacity: 0.06; }
-.graph-link.study-link { opacity: 1; }
+.graph-link.study-dimmed { stroke-opacity: 0.06; --arrow: url(#arrow-dim); }
+.graph-link.study-link { stroke-opacity: 1; --arrow: url(#arrow-lit); }
 .graph-node.study-secondary { opacity: 0.7; }
 
 .graph-node.study-primary circle {
@@ -3539,3 +3549,10 @@
   font-size: 12.5px;
   color: var(--text-2);
 }
+
+/* The pan/zoom layer, transformed with CSS from its top-left (see the zoom handler). It is not
+   kept on its own compositor layer: measured on a 2000-note graph, that made every hover
+   re-raster the whole graph, and composing it per gesture stalled the first frame of a drag. */
+.graph-viewport { transform-origin: 0 0; transform-box: view-box; }
+/* Mid-gesture nothing under the pointer needs hit-testing, and hover effects would only flicker. */
+.graph-svg.is-moving .graph-viewport { pointer-events: none; }
