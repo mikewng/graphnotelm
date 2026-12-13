@@ -1172,6 +1172,11 @@ div.tb-tier-3 { display: flex; }
 
 .lk-dir--out { background: color-mix(in oklch, var(--green) 18%, transparent); color: var(--green); }
 .lk-dir--in { background: color-mix(in oklch, var(--blue) 18%, transparent); color: var(--blue); }
+.lk-dir--both { background: color-mix(in oklch, var(--accent) 18%, transparent); color: var(--accent); }
+
+/* Starter relationship types, offered while a notegraph has none */
+.lk-starters { display: flex; flex-direction: column; gap: 10px; }
+.lk-starter-row { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .lk-count {
   min-width: 20px;

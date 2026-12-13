@@ -33,12 +33,13 @@ namespace graphnotelm.Core.Services
                             .GetValueOrDefault(r.RelationshipId)?.Name ?? "related to";
                         var targetTitle = graph.Nodes
                             .GetValueOrDefault(r.TargetNodeId)?.Title ?? "unknown";
-                        return $"{relName} → {targetTitle}";
+                        var arrow = graph.Relationships.GetValueOrDefault(r.RelationshipId)?.IsBidirectional == true ? "↔" : "→";
+                        return $"{relName} {arrow} {targetTitle}";
                     })
                 });
 
             var relationshipTypes = graph.Relationships.Values
-                .Select(r => $"{r.Name} / {r.Inverse}");
+                .Select(r => r.IsBidirectional ? $"{r.Name} (two-way)" : $"{r.Name} / {r.Inverse}");
 
             var hasCustomPrompt = !string.IsNullOrWhiteSpace(graph.Context.SystemPrompt);
 

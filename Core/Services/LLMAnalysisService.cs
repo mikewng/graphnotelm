@@ -183,9 +183,16 @@ namespace graphnotelm.Core.Services
                 {
                     var relName = el.TryGetProperty("name", out var rn) ? rn.GetString() : null;
                     var relInverse = el.TryGetProperty("inverse", out var ri) ? ri.GetString() ?? "" : "";
+                    var relBidirectional = el.TryGetProperty("bidirectional", out var rb) && rb.ValueKind == JsonValueKind.True;
                     if (!string.IsNullOrWhiteSpace(relName))
                     {
-                        relationshipTypes[Guid.NewGuid()] = new RelationshipDefinition { Name = relName!, Inverse = relInverse, Color = RelationshipColors[relIndex % RelationshipColors.Length] };
+                        relationshipTypes[Guid.NewGuid()] = new RelationshipDefinition
+                        {
+                            Name = relName!,
+                            Inverse = relBidirectional ? "" : relInverse,
+                            IsBidirectional = relBidirectional,
+                            Color = RelationshipColors[relIndex % RelationshipColors.Length],
+                        };
                         relIndex++;
                     }
                 }
@@ -265,7 +272,13 @@ namespace graphnotelm.Core.Services
                             Guid.TryParse(el.GetProperty("targetNodeId").GetString(), out var validTarget);
                             Guid.TryParse(el.GetProperty("relationshipId").GetString(), out var validRel);
 
-                            if (validSource != validTarget)
+                            // Skip self-links and repeats; a two-way link already made from the
+                            // other note is a repeat too.
+                            bool Has(Guid from, Guid to) => alignedNodes[from].Relationships
+                                .Any(r => r.TargetNodeId == to && r.RelationshipId == validRel);
+                            var repeat = Has(validSource, validTarget)
+                                || (relationshipTypes[validRel].IsBidirectional && Has(validTarget, validSource));
+                            if (validSource != validTarget && !repeat)
                                 alignedNodes[validSource].Relationships.Add(new NodeRelationship { TargetNodeId = validTarget, RelationshipId = validRel });
                         }
                     }

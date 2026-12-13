@@ -77,5 +77,9 @@
         public string Name { get; set; } = string.Empty;
         public string Color { get; set; } = string.Empty;
         public string Inverse { get; set; } = string.Empty;
+        // A two-way relationship ("related to", "contrasts with") reads the same from either
+        // note. Each link is still stored once, on the note it was made from, but searches follow
+        // it both ways and prerequisite analyses ignore it, since it gives no order.
+        public bool IsBidirectional { get; set; }
     }
 }

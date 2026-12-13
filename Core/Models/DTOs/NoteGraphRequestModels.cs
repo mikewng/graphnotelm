@@ -113,6 +113,7 @@ namespace graphnotelm.Core.Models.DTOs
         public string Type { get; set; }
         public string Color { get; set; }
         public string Inverse { get; set; }
+        public bool IsBidirectional { get; set; }
     }
 
     public class EditRelationshipRequest
@@ -121,6 +122,8 @@ namespace graphnotelm.Core.Models.DTOs
         public string Type { get; set; }
         public string Color { get; set; }
         public string Inverse { get; set; }
+        // Null leaves it as it is, so clients that don't know about two-way types can't reset it.
+        public bool? IsBidirectional { get; set; }
     }
     public class SaveNodeContentRequest {
         public string? Title { get; set; }

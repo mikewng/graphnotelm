@@ -360,7 +360,8 @@ namespace graphnotelm.API.Mcp
                 {
                     Name    = relInput.RelationshipName,
                     Color   = relInput.Color,
-                    Inverse = relInput.InverseRelationshipName ?? string.Empty
+                    Inverse = relInput.IsBidirectional ? string.Empty : relInput.InverseRelationshipName ?? string.Empty,
+                    IsBidirectional = relInput.IsBidirectional,
                 };
             }
 
@@ -467,7 +468,8 @@ namespace graphnotelm.API.Mcp
                 {
                     Name    = relInput.RelationshipName,
                     Color   = relInput.Color,
-                    Inverse = relInput.InverseRelationshipName ?? string.Empty
+                    Inverse = relInput.IsBidirectional ? string.Empty : relInput.InverseRelationshipName ?? string.Empty,
+                    IsBidirectional = relInput.IsBidirectional,
                 };
             }
 

@@ -599,5 +599,92 @@ namespace graphnotelm.Tests
 
             Assert.Equal(chain.Count, components.Count);
         }
-    }
+    
+        // ── Two-way relationships ────────────────────────────────────────────
+
+        private Guid TwoWay()
+        {
+            _document.Relationships[_relatedTo] = new RelationshipDefinition { Name = "related to", IsBidirectional = true };
+            return _relatedTo;
+        }
+
+        [Fact]
+        public void BreadthFirstSearch_FollowsTwoWayEdgeAgainstItsStoredDirection()
+        {
+            var start = AddNode("Start", 8);
+            var other = AddNode("Other", 1);
+            // Stored on Other, pointing at Start — but two-way, so Start reaches Other going forward.
+            Link(other, start, TwoWay());
+
+            var result = PathingAlgorithms.BreadthFirstSearchById(start.Id, 5, View(), Title, EdgeDirection.Outgoing);
+
+            Assert.Equal(new[] { "Other" }, result.Frontier);
+        }
+
+        [Fact]
+        public void Dijkstras_FollowsTwoWayEdgeEitherWay()
+        {
+            var start = AddNode("Start");
+            var target = AddNode("Target");
+            Link(target, start, TwoWay());
+
+            var path = PathingAlgorithms.DijkstrasById(start.Id, target.Id, View(), Title, EdgeDirection.Outgoing);
+
+            Assert.Equal(new[] { "Start", "Target" }, path);
+        }
+
+        [Fact]
+        public void LearningOrder_IgnoresTwoWayEdges()
+        {
+            var basics = AddNode("Basics");
+            var goal = AddNode("Goal");
+            var aside = AddNode("Aside");
+            Link(basics, goal);
+            // Two-way links in both stored directions would form a cycle if they counted.
+            Link(goal, aside, TwoWay());
+            Link(aside, goal, _relatedTo);
+
+            var result = PathingAlgorithms.KahnTopologicalSortById(goal.Id, View(), Title);
+
+            Assert.Equal(new[] { "Basics", "Goal" }, result.Order);
+            Assert.Empty(result.Cycles);
+        }
+
+        [Fact]
+        public void ReadyToLearn_TwoWayEdgeAloneDoesNotLinkANote()
+        {
+            var a = AddNode("A");
+            var b = AddNode("B");
+            Link(a, b, TwoWay());
+
+            var ready = PathingAlgorithms.FindReadyToLearn(5, View(), Title);
+
+            Assert.Empty(ready);
+        }
+
+        [Fact]
+        public void Bottlenecks_TwoWayEdgesAreNotDependents()
+        {
+            var a = AddNode("A", 1);
+            var b = AddNode("B", 1);
+            Link(a, b, TwoWay());
+
+            var bottlenecks = PathingAlgorithms.FindBottlenecks(View(), (n, _) => n.Title, 10);
+
+            Assert.Empty(bottlenecks);
+        }
+
+        [Fact]
+        public void RootAndLeafNodes_IgnoreTwoWayEdges()
+        {
+            var a = AddNode("A");
+            var b = AddNode("B");
+            Link(a, b, TwoWay());
+
+            var view = View();
+
+            Assert.Equal(2, view.GetRootNodes().Count);
+            Assert.Equal(2, view.GetLeafNodes().Count);
+        }
+}
 }

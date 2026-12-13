@@ -1,10 +1,24 @@
-import { useState, useRef, useEffect, memo } from 'react'
+import { useState, useRef, useEffect, useLayoutEffect, useMemo, memo } from 'react'
 
 function PanelIcon() {
   return (
     <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <rect x="3.5" y="4.5" width="17" height="15" rx="2" /><path d="M9.5 4.5v15" />
     </svg>
+  )
+}
+
+function FolderGlyph({ color, size = 12 }) {
+  return (
+    <svg viewBox="0 0 16 16" fill="currentColor" width={size} height={size} style={color ? { color } : undefined} aria-hidden="true">
+      <path d="M1 3.5A1.5 1.5 0 012.5 2h3.764a.5.5 0 01.447.276L7.5 4H13.5A1.5 1.5 0 0115 5.5v7A1.5 1.5 0 0113.5 14h-11A1.5 1.5 0 011 12.5v-9z"/>
+    </svg>
+  )
+}
+
+function PlusGlyph({ size = 12 }) {
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
   )
 }
 
@@ -59,7 +73,10 @@ const NodeSidebar = memo(function NodeSidebar({
   const dragFolderIdRef = useRef(null)
   const [draggingFolderId, setDraggingFolderId] = useState(null)
   const [folderDrop, setFolderDrop] = useState(null) // { folderId, before } | null
-  const [contextMenu, setContextMenu] = useState(null) // { nodeId, x, y }
+  // Right-click menu: on a note ({ kind: 'node', nodeId }), a folder ({ kind: 'folder', folderId })
+  // or the Unfiled section ({ kind: 'unfiled' }), plus where it was opened.
+  const [contextMenu, setContextMenu] = useState(null)
+  const [menuPos, setMenuPos] = useState(null)   // kept on screen once the menu's size is known
   const contextMenuRef = useRef(null)
   const dragNodeIdRef = useRef(null)
   const TAG_LIMIT = 5
@@ -70,9 +87,52 @@ const NodeSidebar = memo(function NodeSidebar({
       if (contextMenuRef.current && !contextMenuRef.current.contains(e.target))
         setContextMenu(null)
     }
+    function onKey(e) { if (e.key === 'Escape') setContextMenu(null) }
+    function close() { setContextMenu(null) }
     window.addEventListener('mousedown', onDown)
-    return () => window.removeEventListener('mousedown', onDown)
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('resize', close)
+    window.addEventListener('blur', close)
+    return () => {
+      window.removeEventListener('mousedown', onDown)
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('resize', close)
+      window.removeEventListener('blur', close)
+    }
   }, [contextMenu])
+
+  // Open the menu where the click was, nudged back inside the window near its edges,
+  // and put focus on its first item so it works from the keyboard.
+  useLayoutEffect(() => {
+    if (!contextMenu) { setMenuPos(null); return }
+    const el = contextMenuRef.current
+    if (!el) return
+    const { width, height } = el.getBoundingClientRect()
+    setMenuPos({
+      left: Math.max(8, Math.min(contextMenu.x, window.innerWidth - width - 8)),
+      top: Math.max(8, Math.min(contextMenu.y, window.innerHeight - height - 8)),
+    })
+    el.querySelector('button:not(:disabled)')?.focus()
+  }, [contextMenu])
+
+  // Arrow keys move between menu items.
+  function onMenuKeyDown(e) {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+    e.preventDefault()
+    const items = [...contextMenuRef.current.querySelectorAll('button:not(:disabled)')]
+    const at = items.indexOf(document.activeElement)
+    const next = e.key === 'ArrowDown' ? (at + 1) % items.length : (at - 1 + items.length) % items.length
+    items[next]?.focus()
+  }
+
+  // How many notes link to each note, counted once rather than per row.
+  const incomingCount = useMemo(() => {
+    const counts = new Map()
+    for (const n of nodesList)
+      for (const r of n.relationships || [])
+        if (r.targetNodeId !== n.id) counts.set(r.targetNodeId, (counts.get(r.targetNodeId) || 0) + 1)
+    return counts
+  }, [nodesList])
 
   const filteredNodes = nodesList
     .filter(n => !search || (n.title || '').toLowerCase().includes(search.toLowerCase()))
@@ -199,7 +259,17 @@ const NodeSidebar = memo(function NodeSidebar({
 
   function handleRightClick(e, nodeId) {
     e.preventDefault()
-    setContextMenu({ nodeId, x: e.clientX, y: e.clientY })
+    e.stopPropagation()
+    if (nodeId === '__draft__') return
+    setContextMenu({ kind: 'node', nodeId, x: e.clientX, y: e.clientY })
+  }
+
+  function handleFolderRightClick(e, folderId) {
+    e.preventDefault()
+    e.stopPropagation()
+    setContextMenu(folderId
+      ? { kind: 'folder', folderId, x: e.clientX, y: e.clientY }
+      : { kind: 'unfiled', x: e.clientX, y: e.clientY })
   }
 
   function moveToFolder(folderId) {
@@ -207,12 +277,24 @@ const NodeSidebar = memo(function NodeSidebar({
     setContextMenu(null)
   }
 
+  // Starts a draft filed into folderId (null = Unfiled), opening the folder so the note
+  // shows up there once it's saved.
+  function newNoteIn(folderId) {
+    setContextMenu(null)
+    const section = folderId || '__unfiled__'
+    if (!expandedFolders.has(section)) toggleFolder(section)
+    onCreateNode(folderId)
+  }
+
+  function runMenuAction(action) {
+    setContextMenu(null)
+    action()
+  }
+
   function renderNodeItem(n) {
     const primaryTagId = (n.tags || [])[0]
     const dotColor = primaryTagId ? tagDefs[primaryTagId]?.color : null
-    const connectionCount =
-      (n.relationships?.length || 0) +
-      nodesList.filter(o => o.id !== n.id && (o.relationships || []).some(r => r.targetNodeId === n.id)).length
+    const connectionCount = (n.relationships?.length || 0) + (incomingCount.get(n.id) || 0)
     return (
       <div
         key={n.id}
@@ -357,7 +439,8 @@ const NodeSidebar = memo(function NodeSidebar({
                   draggable={!search && foldersList.length > 1}
                   onDragStart={e => handleFolderDragStart(e, folder.id)}
                   onDragEnd={handleFolderDragEnd}
-                  title={foldersList.length > 1 ? 'Drag to reorder' : undefined}
+                  onContextMenu={e => handleFolderRightClick(e, folder.id)}
+                  title={foldersList.length > 1 ? 'Drag to reorder · right-click for more' : 'Right-click for more'}
                 >
                   <button
                     type="button"
@@ -380,6 +463,14 @@ const NodeSidebar = memo(function NodeSidebar({
                     <span className="folder-count" aria-label={`${nodes.length} notes`}>{nodes.length}</span>
                   </button>
                   <div className="folder-actions">
+                    <button
+                      className="folder-action-btn"
+                      title="New note in this folder"
+                      aria-label={`New note in ${folder.name}`}
+                      onClick={() => newNoteIn(folder.id)}
+                    >
+                      <PlusGlyph size={12} />
+                    </button>
                     {foldersList.length > 1 && (
                       <>
                         <button
@@ -441,7 +532,7 @@ const NodeSidebar = memo(function NodeSidebar({
             onDrop={e => handleDrop(e, '__unfiled__')}
           >
             {foldersList.length > 0 && (
-              <div className="folder-header">
+              <div className="folder-header" onContextMenu={e => handleFolderRightClick(e, null)}>
                 <button
                   type="button"
                   className="folder-toggle"
@@ -471,23 +562,82 @@ const NodeSidebar = memo(function NodeSidebar({
         <div
           ref={contextMenuRef}
           className="sidebar-context-menu"
-          style={{ top: contextMenu.y, left: contextMenu.x }}
+          role="menu"
+          aria-label={contextMenu.kind === 'node' ? 'Note actions' : 'Folder actions'}
+          style={{ top: menuPos?.top ?? contextMenu.y, left: menuPos?.left ?? contextMenu.x, visibility: menuPos ? 'visible' : 'hidden' }}
+          onKeyDown={onMenuKeyDown}
+          onContextMenu={e => e.preventDefault()}
         >
-          <div className="sidebar-context-menu-label">Move to folder</div>
-          {foldersList.map(f => (
-            <button key={f.id} className="sidebar-context-menu-item" onClick={() => moveToFolder(f.id)}>
-              <svg viewBox="0 0 16 16" fill="currentColor" width="12" height="12" style={f.color ? { color: f.color } : undefined}>
-                <path d="M1 3.5A1.5 1.5 0 012.5 2h3.764a.5.5 0 01.447.276L7.5 4H13.5A1.5 1.5 0 0115 5.5v7A1.5 1.5 0 0113.5 14h-11A1.5 1.5 0 011 12.5v-9z"/>
-              </svg>
-              {f.name}
+          {contextMenu.kind === 'folder' && (() => {
+            const folder = foldersList.find(f => f.id === contextMenu.folderId)
+            if (!folder) return null
+            const index = foldersList.indexOf(folder)
+            return (
+              <>
+                <div className="sidebar-context-menu-label">{folder.name}</div>
+                <button role="menuitem" className="sidebar-context-menu-item" onClick={() => newNoteIn(folder.id)}>
+                  <PlusGlyph /> New note in this folder
+                </button>
+                <button role="menuitem" className="sidebar-context-menu-item" onClick={() => runMenuAction(() => onEditFolder(folder.id))}>
+                  <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" width="12" height="12" aria-hidden="true"><path d="M9.5 2L12 4.5 5 11.5H2.5V9L9.5 2z"/></svg>
+                  Rename or recolour…
+                </button>
+                {foldersList.length > 1 && (
+                  <>
+                    <button role="menuitem" className="sidebar-context-menu-item" disabled={index === 0} onClick={() => runMenuAction(() => moveFolder(folder.id, -1))}>
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" width="12" height="12" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg>
+                      Move up
+                    </button>
+                    <button role="menuitem" className="sidebar-context-menu-item" disabled={index === foldersList.length - 1} onClick={() => runMenuAction(() => moveFolder(folder.id, 1))}>
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" width="12" height="12" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6" /></svg>
+                      Move down
+                    </button>
+                  </>
+                )}
+                <div className="sidebar-context-menu-sep" role="separator" />
+                <button role="menuitem" className="sidebar-context-menu-item sidebar-context-menu-item--danger" onClick={() => runMenuAction(() => onDeleteFolder(folder.id))}>
+                  <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" width="12" height="12" aria-hidden="true"><line x1="3" y1="3" x2="11" y2="11"/><line x1="11" y1="3" x2="3" y2="11"/></svg>
+                  Delete folder…
+                </button>
+              </>
+            )
+          })()}
+
+          {contextMenu.kind === 'unfiled' && (
+            <button role="menuitem" className="sidebar-context-menu-item" onClick={() => newNoteIn(null)}>
+              <PlusGlyph /> New unfiled note
             </button>
-          ))}
-          <button className="sidebar-context-menu-item" onClick={() => moveToFolder(null)}>
-            <svg viewBox="0 0 16 16" fill="currentColor" width="12" height="12" style={{ color: 'var(--text-3)' }}>
-              <path d="M1 3.5A1.5 1.5 0 012.5 2h3.764a.5.5 0 01.447.276L7.5 4H13.5A1.5 1.5 0 0115 5.5v7A1.5 1.5 0 0113.5 14h-11A1.5 1.5 0 011 12.5v-9z"/>
-            </svg>
-            Unfiled
-          </button>
+          )}
+
+          {contextMenu.kind === 'node' && (() => {
+            const currentFolderId = nodesList.find(n => n.id === contextMenu.nodeId)?.folderId || null
+            const currentFolder = foldersList.find(f => f.id === currentFolderId)
+            return (
+              <>
+                <button role="menuitem" className="sidebar-context-menu-item" onClick={() => newNoteIn(currentFolder ? currentFolder.id : null)}>
+                  <PlusGlyph /> {currentFolder ? `New note in ${currentFolder.name}` : 'New unfiled note'}
+                </button>
+                {foldersList.length > 0 && (
+                  <>
+                    <div className="sidebar-context-menu-sep" role="separator" />
+                    <div className="sidebar-context-menu-label">Move to folder</div>
+                    {foldersList.map(f => (
+                      <button key={f.id} role="menuitem" className="sidebar-context-menu-item" disabled={f.id === currentFolderId} onClick={() => moveToFolder(f.id)}>
+                        <FolderGlyph color={f.color} />
+                        {f.name}
+                        {f.id === currentFolderId && <span className="sidebar-context-menu-hint">current</span>}
+                      </button>
+                    ))}
+                    <button role="menuitem" className="sidebar-context-menu-item" disabled={!currentFolderId} onClick={() => moveToFolder(null)}>
+                      <FolderGlyph color="var(--text-3)" />
+                      Unfiled
+                      {!currentFolderId && <span className="sidebar-context-menu-hint">current</span>}
+                    </button>
+                  </>
+                )}
+              </>
+            )
+          })()}
         </div>
       )}
     </>

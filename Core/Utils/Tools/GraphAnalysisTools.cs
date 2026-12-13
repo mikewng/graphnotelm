@@ -144,8 +144,15 @@ namespace graphnotelm.Core.Utils.Tools
                 }
                 if (relationshipIds.Count == 0)
                 {
-                    var available = string.Join(", ", _document.Relationships.Values.Select(rel => rel.Name));
+                    var available = string.Join(", ", _document.Relationships.Values
+                        .Where(rel => !rel.IsBidirectional).Select(rel => rel.Name));
                     return (null, default, $"No relationship type named '{name}'. Available: {available}.");
+                }
+                if (relationshipIds.All(id => _document.Relationships[id].IsBidirectional))
+                {
+                    var available = string.Join(", ", _document.Relationships.Values
+                        .Where(rel => !rel.IsBidirectional).Select(rel => rel.Name));
+                    return (null, default, $"'{name}' is a two-way relationship, so it can't say which note comes first. One-way types: {(available.Length > 0 ? available : "(none)")}.");
                 }
             }
 

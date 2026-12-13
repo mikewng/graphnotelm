@@ -10,6 +10,8 @@ namespace graphnotelm.Core.Models.Mappers
         public static partial RelationshipDefinition ToRelationshipDefinition(this CreateRelationshipRequest request);
 
         [MapperIgnoreSource(nameof(EditRelationshipRequest.Id))]
+        [MapperIgnoreSource(nameof(EditRelationshipRequest.IsBidirectional))]
+        [MapperIgnoreTarget(nameof(RelationshipDefinition.IsBidirectional))]
         [MapProperty(nameof(EditRelationshipRequest.Type), nameof(RelationshipDefinition.Name))]
         public static partial void ApplyTo(this EditRelationshipRequest request, RelationshipDefinition relationship);
     }

@@ -1,5 +1,7 @@
 import { forwardRef, useEffect, useMemo, useState } from 'react'
 import SearchSelect from './SearchSelect'
+import { STARTER_RELATIONSHIPS, isTwoWay, linkExists, linkSummary, splitLinks } from '../utils/links'
+import { nextColor } from '../utils/typeColors'
 
 const ROW_H = 40         // height of one note in the neighbourhood map
 const MAP_MAX = 4        // notes shown per side before "+N more"
@@ -30,8 +32,9 @@ function Connectors({ rows, height, side }) {
         const mid = (x1 + x2) / 2
         return (
           <g key={r.key} style={{ color: r.color || 'var(--text-3)' }}>
-            <path d={`M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2 - 5},${y2}`} fill="none" stroke="currentColor" strokeWidth="1.6" />
-            <path d={`M${x2 - 7},${y2 - 4} L${x2},${y2} L${x2 - 7},${y2 + 4} Z`} fill="currentColor" />
+            <path d={`M${x1},${y1} C${mid},${y1} ${mid},${y2} ${r.mutual ? x2 : x2 - 5},${y2}`} fill="none" stroke="currentColor" strokeWidth="1.6" />
+            {/* A two-way link has no direction, so no arrowhead. */}
+            {!r.mutual && <path d={`M${x2 - 7},${y2 - 4} L${x2},${y2} L${x2 - 7},${y2 + 4} Z`} fill="currentColor" />}
           </g>
         )
       })}
@@ -39,22 +42,26 @@ function Connectors({ rows, height, side }) {
   )
 }
 
-// This note in the middle, notes that link to it on the left, notes it links to on the right.
-function NeighborhoodMap({ title, incoming, outgoing, getTitle, relOf, onNavigate, preview }) {
+// This note in the middle, notes that link to it on the left, notes it links to on the right,
+// followed there by notes linked both ways (drawn without an arrowhead).
+function NeighborhoodMap({ title, incoming, outgoing, both, getTitle, relOf, onNavigate, preview }) {
   // Each side shows its first few notes; "+N more" expands that side to all of them.
   const [showAll, setShowAll] = useState({ in: false, out: false })
-  const side = (edges, idKey, which) => {
+  const side = (edges, which) => {
     const all = showAll[which]
     const rows = (all ? edges : edges.slice(0, MAP_MAX)).map(e => {
       const rel = relOf(e.relTypeId)
-      return { key: `${e[idKey]}:${e.relTypeId}`, id: e[idKey], title: getTitle(e[idKey]), verb: rel.name, color: rel.color }
+      return { key: `${e.id}:${e.relTypeId}`, id: e.id, title: getTitle(e.id), verb: rel.name, color: rel.color, mutual: e.mutual }
     })
     if (edges.length > MAP_MAX)
       rows.push({ key: 'toggle', toggle: which, more: all ? 0 : edges.length - MAP_MAX })
     return rows
   }
-  const left = side(incoming, 'sourceNodeId', 'in')
-  const right = side(outgoing, 'targetNodeId', 'out')
+  const left = side(incoming.map(e => ({ id: e.sourceNodeId, relTypeId: e.relTypeId })), 'in')
+  const right = side([
+    ...outgoing.map(e => ({ id: e.targetNodeId, relTypeId: e.relTypeId })),
+    ...both.map(e => ({ id: e.nodeId, relTypeId: e.relTypeId, mutual: true })),
+  ], 'out')
   const height = Math.max(left.length, right.length, 1) * ROW_H
 
   const pill = (r, dir) => r.toggle ? (
@@ -76,16 +83,18 @@ function NeighborhoodMap({ title, incoming, outgoing, getTitle, relOf, onNavigat
       onClick={() => onNavigate(r.id)}
       onMouseEnter={e => preview.show(r.id, e.currentTarget)}
       onMouseLeave={preview.hide}
-      aria-label={dir === 'in' ? `${r.title} ${r.verb} this note. Open ${r.title}` : `This note ${r.verb} ${r.title}. Open ${r.title}`}
+      aria-label={dir === 'in'
+        ? `${r.title} ${r.verb} this note. Open ${r.title}`
+        : `This note ${r.verb} ${r.title}${r.mutual ? ', both ways' : ''}. Open ${r.title}`}
     >
-      <span className="lk-map-verb">{dir === 'in' ? `${r.verb} →` : `→ ${r.verb}`}</span>
+      <span className="lk-map-verb">{dir === 'in' ? `${r.verb} →` : r.mutual ? `↔ ${r.verb}` : `→ ${r.verb}`}</span>
       <span className="lk-map-title">{shortTitle(r.title, 28)}</span>
     </button>
   )
 
   return (
     // + padding (2 × 6px) and border (2 × 1px), so the rows get the full height the connectors assume
-    <div className="lk-map" style={{ height: height + 14 }} role="img" aria-label={`${incoming.length} notes link here, this note links to ${outgoing.length}`}>
+    <div className="lk-map" style={{ height: height + 14 }} role="img" aria-label={`${incoming.length} notes link here, this note links to ${outgoing.length}${both.length ? `, ${both.length} linked both ways` : ''}`}>
       <div className="lk-map-col lk-map-col--in">
         {left.length ? left.map(r => pill(r, 'in')) : <span className="lk-map-none">Nothing links here</span>}
       </div>
@@ -125,13 +134,13 @@ function LinkGroups({ dir, edges, idKey, relOf, getTitle, onNavigate, onRemove, 
     return (
       <div key={groupKey} className="lk-rel" style={{ '--rel': rel.color || 'var(--text-2)' }}>
         <p className="lk-rel-line">
-          {dir === 'out'
-            ? <><span className="lk-this">This note</span> <span className="lk-verb">{rel.name}</span></>
-            : <><span className="lk-verb">{rel.name}</span> <span className="lk-this">this note</span></>}
+          {dir === 'in'
+            ? <><span className="lk-verb">{rel.name}</span> <span className="lk-this">this note</span></>
+            : <><span className="lk-this">This note</span> <span className="lk-verb">{rel.name}</span></>}
           {items.length > 1 && <span className="lk-rel-count">{items.length}</span>}
           {dir === 'in' && rel.inverse && rel.inverse !== rel.name && <span className="lk-rel-inverse">· this note {rel.inverse} them</span>}
         </p>
-        <ul className="lk-chips" aria-label={dir === 'out' ? `Notes this note ${rel.name}` : `Notes that ${rel.name} this note`}>
+        <ul className="lk-chips" aria-label={dir === 'in' ? `Notes that ${rel.name} this note` : `Notes this note ${rel.name}`}>
           {shown.map(e => {
             const nodeId = e[idKey]
             const title = getTitle(nodeId)
@@ -151,7 +160,7 @@ function LinkGroups({ dir, edges, idKey, relOf, getTitle, onNavigate, onRemove, 
                   type="button"
                   className="lk-chip-remove"
                   onClick={() => { preview.hide(); onRemove(e) }}
-                  aria-label={dir === 'out' ? `Remove link: this note ${rel.name} ${title}` : `Remove link: ${title} ${rel.name} this note`}
+                  aria-label={dir === 'in' ? `Remove link: ${title} ${rel.name} this note` : `Remove link: this note ${rel.name} ${title}`}
                   title="Remove link"
                 >
                   <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
@@ -172,6 +181,38 @@ function LinkGroups({ dir, edges, idKey, relOf, getTitle, onNavigate, onRemove, 
   })
 }
 
+// Shown while the notegraph has no relationship types: a link needs one, so offer a few to
+// start from rather than sending a new user off to the settings panel first.
+export function StarterTypes({ relTypesList, onCreateRelType, intro = true }) {
+  const [busy, setBusy] = useState(false)
+  async function add(starter) {
+    if (busy || !onCreateRelType) return
+    setBusy(true)
+    await onCreateRelType({ ...starter, color: nextColor(relTypesList.map(r => r.color)) })
+    setBusy(false)
+  }
+  return (
+    <div className="lk-starters">
+      {intro && (
+        <p className="lk-empty">
+          A link joins two notes with a relationship, like “Variables <b>is a prerequisite of</b> Functions”.
+          Add one of these to start, or make your own under ⋯ › Tags &amp; relationships.
+        </p>
+      )}
+      {onCreateRelType && (
+        <div className="lk-starter-row">
+          {STARTER_RELATIONSHIPS.map(s => (
+            <button key={s.name} type="button" className="lk-swap" disabled={busy} onClick={() => add(s)}
+              title={s.isBidirectional ? 'Reads the same both ways' : `One way; read backwards it's “${s.inverse}”`}>
+              <span aria-hidden="true">{s.isBidirectional ? '↔' : '→'}</span> {s.name}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 // The "Linked notes" section under a note.
 const NoteConnections = forwardRef(function NoteConnections({
   graph,
@@ -182,7 +223,6 @@ const NoteConnections = forwardRef(function NoteConnections({
   incoming,
   nodesList,
   relTypesList,
-  localRelDict,
   connTarget, setConnTarget,
   connRelType, setConnRelType,
   connInverseTarget, setConnInverseTarget,
@@ -192,6 +232,7 @@ const NoteConnections = forwardRef(function NoteConnections({
   onAddInverseConnection,
   onRemoveConnection,
   onRemoveIncoming,
+  onCreateRelType,
   onNavigate,
   preview,
   open,
@@ -216,22 +257,40 @@ const NoteConnections = forwardRef(function NoteConnections({
   }
   const thisTitle = nodeTitle || 'This note'
 
-  const relOptions = relTypesList.map(r => ({ id: r.id, label: r.name }))
-  const targetOptions = nodesList
-    .filter(n => n.id !== selectedNodeId && n.id !== '__draft__' && !localRelDict[n.id])
-    .map(n => ({ id: n.id, label: n.title || '(untitled)' }))
-  const sourceOptions = nodesList
-    .filter(n => n.id !== selectedNodeId && n.id !== '__draft__' && !incoming.some(r => r.sourceNodeId === n.id))
-    .map(n => ({ id: n.id, label: n.title || '(untitled)' }))
+  // One-way links by direction, and two-way links in a list of their own.
+  const split = useMemo(() => splitLinks(outgoing, incoming, graph.relationships), [outgoing, incoming, graph.relationships])
 
   const isOut = direction === 'out'
   const pickedRel = isOut ? connRelType : connInverseRelType
   const pickedNote = isOut ? connTarget : connInverseTarget
+  const pickedTwoWay = isTwoWay(graph.relationships, pickedRel)
+
+  // Links as the builder should see them: a draft's links, both ways, aren't in the graph yet.
+  const linkNodes = useMemo(() => {
+    const nodes = {
+      ...graph.nodes,
+      [selectedNodeId]: { relationships: outgoing.map(e => ({ targetNodeId: e.targetNodeId, relationshipId: e.relTypeId })) },
+    }
+    for (const e of incoming) {
+      const source = nodes[e.sourceNodeId]
+      nodes[e.sourceNodeId] = { ...source, relationships: [...(source?.relationships || []), { targetNodeId: selectedNodeId, relationshipId: e.relTypeId }] }
+    }
+    return nodes
+  }, [graph.nodes, selectedNodeId, outgoing, incoming])
+
+  const relOptions = relTypesList.map(r => ({ id: r.id, label: r.isBidirectional ? `${r.name} (both ways)` : r.name }))
+  // Once a relationship is picked, leave out notes already linked to this one that way.
+  const candidates = linked => nodesList
+    .filter(n => n.id !== selectedNodeId && n.id !== '__draft__' && !(pickedRel && linked(n.id)))
+    .map(n => ({ id: n.id, label: n.title || '(untitled)' }))
+  const targetOptions = candidates(nid => linkExists(linkNodes, selectedNodeId, nid, pickedRel, graph.relationships))
+  const sourceOptions = candidates(nid => linkExists(linkNodes, nid, selectedNodeId, pickedRel, graph.relationships))
+
   const ready = !!(pickedRel && pickedNote)
   const previewText = ready
     ? (isOut
       ? `“${thisTitle}” ${relOf(pickedRel).name} “${getTitle(pickedNote)}”`
-      : `“${getTitle(pickedNote)}” ${relOf(pickedRel).name} “${thisTitle}”`)
+      : `“${getTitle(pickedNote)}” ${relOf(pickedRel).name} “${thisTitle}”`) + (pickedTwoWay ? ', both ways' : '')
     : null
 
   function swap() {
@@ -249,7 +308,8 @@ const NoteConnections = forwardRef(function NoteConnections({
     setDirection(isOut ? 'in' : 'out')
   }
 
-  const total = outgoing.length + incoming.length
+  const total = split.out.length + split.in.length + split.both.length
+  const matches = (list, idKey) => list.some(e => getTitle(e[idKey]).toLowerCase().includes(filter.trim().toLowerCase()))
 
   return (
     <section className="doc-section lk" ref={ref} aria-labelledby="lk-title">
@@ -259,7 +319,7 @@ const NoteConnections = forwardRef(function NoteConnections({
         </span>
         <span className="doc-section-title" id="lk-title">Linked notes</span>
         <span className="lk-summary">
-          {total === 0 ? 'None yet' : <>{outgoing.length} out · {incoming.length} in</>}
+          {total === 0 ? 'None yet' : linkSummary(split)}
         </span>
       </button>
 
@@ -268,8 +328,9 @@ const NoteConnections = forwardRef(function NoteConnections({
           {total > 0 && (
             <NeighborhoodMap
               title={thisTitle}
-              incoming={incoming}
-              outgoing={outgoing}
+              incoming={split.in}
+              outgoing={split.out}
+              both={split.both}
               getTitle={getTitle}
               relOf={relOf}
               onNavigate={onNavigate}
@@ -294,13 +355,13 @@ const NoteConnections = forwardRef(function NoteConnections({
             <div className="lk-group">
               <h4 className="lk-group-title">
                 <span className="lk-dir lk-dir--out" aria-hidden="true">→</span>
-                From this note <span className="lk-count">{outgoing.length}</span>
+                From this note <span className="lk-count">{split.out.length}</span>
               </h4>
-              {outgoing.length === 0
+              {split.out.length === 0
                 ? <p className="lk-empty">This note doesn't link to anything yet.</p>
-                : <LinkGroups dir="out" edges={outgoing} idKey="targetNodeId" relOf={relOf} getTitle={getTitle} onNavigate={onNavigate} preview={preview} filter={filter} expanded={expanded} onToggleExpand={toggleExpand}
-                    onRemove={e => onRemoveConnection(e.targetNodeId)} />}
-              {filter && outgoing.length > 0 && !outgoing.some(e => getTitle(e.targetNodeId).toLowerCase().includes(filter.trim().toLowerCase())) && (
+                : <LinkGroups dir="out" edges={split.out} idKey="targetNodeId" relOf={relOf} getTitle={getTitle} onNavigate={onNavigate} preview={preview} filter={filter} expanded={expanded} onToggleExpand={toggleExpand}
+                    onRemove={e => onRemoveConnection(e.targetNodeId, e.relTypeId)} />}
+              {filter && split.out.length > 0 && !matches(split.out, 'targetNodeId') && (
                 <p className="lk-empty">No matches.</p>
               )}
             </div>
@@ -308,23 +369,36 @@ const NoteConnections = forwardRef(function NoteConnections({
             <div className="lk-group">
               <h4 className="lk-group-title">
                 <span className="lk-dir lk-dir--in" aria-hidden="true">←</span>
-                To this note <span className="lk-count">{incoming.length}</span>
+                To this note <span className="lk-count">{split.in.length}</span>
               </h4>
-              {incoming.length === 0
+              {split.in.length === 0
                 ? <p className="lk-empty">No other note links here yet.</p>
-                : <LinkGroups dir="in" edges={incoming} idKey="sourceNodeId" relOf={relOf} getTitle={getTitle} onNavigate={onNavigate} preview={preview} filter={filter} expanded={expanded} onToggleExpand={toggleExpand}
+                : <LinkGroups dir="in" edges={split.in} idKey="sourceNodeId" relOf={relOf} getTitle={getTitle} onNavigate={onNavigate} preview={preview} filter={filter} expanded={expanded} onToggleExpand={toggleExpand}
                     onRemove={e => onRemoveIncoming(e.sourceNodeId, e.relTypeId)} />}
-              {filter && incoming.length > 0 && !incoming.some(e => getTitle(e.sourceNodeId).toLowerCase().includes(filter.trim().toLowerCase())) && (
+              {filter && split.in.length > 0 && !matches(split.in, 'sourceNodeId') && (
                 <p className="lk-empty">No matches.</p>
               )}
             </div>
+
+            {split.both.length > 0 && (
+              <div className="lk-group">
+                <h4 className="lk-group-title">
+                  <span className="lk-dir lk-dir--both" aria-hidden="true">↔</span>
+                  Both ways <span className="lk-count">{split.both.length}</span>
+                </h4>
+                {/* A two-way link is stored on the note it was made from, so remove it there. */}
+                <LinkGroups dir="both" edges={split.both} idKey="nodeId" relOf={relOf} getTitle={getTitle} onNavigate={onNavigate} preview={preview} filter={filter} expanded={expanded} onToggleExpand={toggleExpand}
+                  onRemove={e => e.ownedHere ? onRemoveConnection(e.nodeId, e.relTypeId) : onRemoveIncoming(e.nodeId, e.relTypeId)} />
+                {filter && !matches(split.both, 'nodeId') && <p className="lk-empty">No matches.</p>}
+              </div>
+            )}
           </div>
 
           {/* Build the link as a sentence; Swap flips which note it starts from. */}
           <div className="lk-builder" role="group" aria-labelledby="lk-builder-title">
             <h4 className="lk-group-title" id="lk-builder-title">Add a link</h4>
             {relTypesList.length === 0 ? (
-              <p className="lk-empty">Create a relationship type first, under ⋯ › Tags &amp; relationships.</p>
+              <StarterTypes relTypesList={relTypesList} onCreateRelType={onCreateRelType} />
             ) : (
               <>
                 <div className="lk-sentence">
@@ -347,12 +421,17 @@ const NoteConnections = forwardRef(function NoteConnections({
                   )}
                 </div>
                 <div className="lk-builder-foot">
-                  <button type="button" className="lk-swap" onClick={swap} title="Swap which note the link starts from">
-                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 8h14l-3.5-3.5M20 16H6l3.5 3.5" /></svg>
-                    Swap direction
-                  </button>
+                  {/* Direction only matters for one-way relationships. */}
+                  {!pickedTwoWay && (
+                    <button type="button" className="lk-swap" onClick={swap} title="Swap which note the link starts from">
+                      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 8h14l-3.5-3.5M20 16H6l3.5 3.5" /></svg>
+                      Swap direction
+                    </button>
+                  )}
                   <span className="lk-preview" aria-live="polite">
-                    {previewText || (isOut ? 'Pick how this note relates, then the note it points to.' : 'Pick the note that points here, then how it relates.')}
+                    {previewText || (pickedTwoWay
+                      ? 'Pick the note to link. This relationship reads the same both ways.'
+                      : isOut ? 'Pick how this note relates, then the note it points to.' : 'Pick the note that points here, then how it relates.')}
                   </span>
                   <button
                     type="button"

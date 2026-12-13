@@ -18,6 +18,7 @@ import { formatDue } from '../utils/review'
 import NodeFlashcards from './NodeFlashcards'
 import NoteConnections from './NoteConnections'
 import './NoteEditor.css'
+import { linkSummary, splitLinks } from '../utils/links'
 
 const CONNECTIONS_OPEN_KEY = 'graphnotelm:connectionsOpen'
 const PAPER_KEY = 'graphnotelm:paperStyle'   // 'dark' | 'light'
@@ -130,7 +131,7 @@ const NodeEditor = memo(function NodeEditor({
   nodeTitle, setNodeTitle,
   setNodeNote,
   localTags,
-  localRelDict,
+  localRels = [],
   connTarget, setConnTarget,
   connRelType, setConnRelType,
   connInverseTarget, setConnInverseTarget,
@@ -159,6 +160,7 @@ const NodeEditor = memo(function NodeEditor({
   onAddInverseConnection,
   onRemoveConnection,
   onRemoveIncoming,
+  onCreateRelType,
   onNavigate,
   onCreateNode,
   onError,
@@ -412,8 +414,8 @@ const NodeEditor = memo(function NodeEditor({
   function getTagName(tagId) { return graph.tags?.[tagId]?.name || tagId }
 
   const outgoing = useMemo(
-    () => Object.entries(localRelDict).map(([targetNodeId, relTypeId]) => ({ targetNodeId, relTypeId })),
-    [localRelDict]
+    () => localRels.map(({ targetNodeId, relationshipId }) => ({ targetNodeId, relTypeId: relationshipId })),
+    [localRels]
   )
   const computedIncoming = useMemo(
     () => nodesList.flatMap(n => {
@@ -664,9 +666,7 @@ const NodeEditor = memo(function NodeEditor({
               title="Show linked notes"
             >
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="6" cy="12" r="2.5" /><circle cx="18" cy="6" r="2.5" /><circle cx="18" cy="18" r="2.5" /><path d="M8.3 11l7.4-3.8M8.3 13l7.4 3.8" /></svg>
-              {outgoing.length + incoming.length === 0
-                ? 'No links'
-                : <>{outgoing.length} out · {incoming.length} in</>}
+              {linkSummary(splitLinks(outgoing, incoming, graph.relationships))}
             </button>
           </div>
 
@@ -688,7 +688,6 @@ const NodeEditor = memo(function NodeEditor({
           incoming={incoming}
           nodesList={nodesList}
           relTypesList={relTypesList}
-          localRelDict={localRelDict}
           connTarget={connTarget} setConnTarget={setConnTarget}
           connRelType={connRelType} setConnRelType={setConnRelType}
           connInverseTarget={connInverseTarget} setConnInverseTarget={setConnInverseTarget}
@@ -697,7 +696,8 @@ const NodeEditor = memo(function NodeEditor({
           onAddConnection={onAddConnection}
           onAddInverseConnection={onAddInverseConnection}
           onRemoveConnection={onRemoveConnection}
-          onRemoveIncoming={onRemoveIncoming || ((sourceId) => isDraft && onRemoveDraftIncoming(sourceId))}
+          onRemoveIncoming={onRemoveIncoming || ((sourceId, relTypeId) => isDraft && onRemoveDraftIncoming(sourceId, relTypeId))}
+          onCreateRelType={onCreateRelType}
           onNavigate={onNavigate}
           preview={nodePreview}
           open={connectionsOpen}

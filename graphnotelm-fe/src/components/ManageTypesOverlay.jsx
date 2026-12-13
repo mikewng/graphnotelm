@@ -1,31 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import SidePanel from './SidePanel'
+import { TYPE_PALETTE, nextColor } from '../utils/typeColors'
+import { StarterTypes } from './NoteConnections'
 
-// Colours offered for tags and relationship types: distinct from each other and
-// readable on both the dark and light page. Stored as #rrggbb, which the rest of
-// the app relies on (it appends alpha to make tag backgrounds).
-export const TYPE_PALETTE = [
-  { name: 'Green', value: '#4ade80' },
-  { name: 'Blue', value: '#60a5fa' },
-  { name: 'Pink', value: '#f472b6' },
-  { name: 'Yellow', value: '#facc15' },
-  { name: 'Orange', value: '#fb923c' },
-  { name: 'Violet', value: '#a78bfa' },
-  { name: 'Teal', value: '#2dd4bf' },
-  { name: 'Red', value: '#f87171' },
-  { name: 'Sky', value: '#38bdf8' },
-  { name: 'Purple', value: '#c084fc' },
-  { name: 'Lime', value: '#a3e635' },
-  { name: 'Slate', value: '#94a3b8' },
-]
-
-// The first palette colour nobody uses yet, so new types don't all look alike.
-export function nextColor(usedColors) {
-  const used = new Set(usedColors.filter(Boolean).map(c => c.toLowerCase()))
-  const free = TYPE_PALETTE.find(c => !used.has(c.value))
-  return (free ?? TYPE_PALETTE[used.size % TYPE_PALETTE.length]).value
-}
+export { TYPE_PALETTE, nextColor } from '../utils/typeColors'
 
 // Text that turns into an input when clicked. Enter or leaving the field saves,
 // Escape cancels. `allowEmpty` lets a field be cleared (the reverse name).
@@ -175,10 +154,29 @@ function UsageBadge({ count, unit }) {
   return <span className="mt-usage">{count} {unit}{count === 1 ? '' : 's'}</span>
 }
 
+// One way or both ways: whether a relationship reads differently from each end.
+function DirectionToggle({ twoWay, onChange, disabled, label }) {
+  return (
+    <div className="mt-dir" role="radiogroup" aria-label={`${label}: direction`}>
+      <button type="button" role="radio" aria-checked={!twoWay} className={`mt-dir-opt${!twoWay ? ' is-active' : ''}`}
+        disabled={disabled} onClick={() => twoWay && onChange(false)}
+        title="Reads differently from each end, e.g. “is a prerequisite of”. Study Path uses these.">
+        → One way
+      </button>
+      <button type="button" role="radio" aria-checked={twoWay} className={`mt-dir-opt${twoWay ? ' is-active' : ''}`}
+        disabled={disabled} onClick={() => !twoWay && onChange(true)}
+        title="Reads the same from both notes, e.g. “related to”.">
+        ↔ Both ways
+      </button>
+    </div>
+  )
+}
+
 // Inline "add" row: name (+ optional reverse name) and an auto-picked colour.
 function AddForm({ kind, usedColors, onCreate }) {
   const [name, setName] = useState('')
   const [inverse, setInverse] = useState('')
+  const [twoWay, setTwoWay] = useState(false)
   const [color, setColor] = useState(null)   // null = follow the automatic pick
   const [busy, setBusy] = useState(false)
   const autoColor = nextColor(usedColors)
@@ -189,9 +187,9 @@ function AddForm({ kind, usedColors, onCreate }) {
     e.preventDefault()
     if (!name.trim() || busy) return
     setBusy(true)
-    const ok = await onCreate({ name: name.trim(), inverse: inverse.trim(), color: shownColor })
+    const ok = await onCreate({ name: name.trim(), inverse: twoWay ? '' : inverse.trim(), color: shownColor, isBidirectional: twoWay })
     setBusy(false)
-    if (ok) { setName(''); setInverse(''); setColor(null) }
+    if (ok) { setName(''); setInverse(''); setColor(null); setTwoWay(false) }
   }
 
   return (
@@ -209,14 +207,19 @@ function AddForm({ kind, usedColors, onCreate }) {
         <button type="submit" className="mt-add-btn" disabled={!name.trim() || busy}>Add</button>
       </div>
       {isRel && name.trim() && (
-        <input
-          className="mt-add-input mt-add-inverse"
-          value={inverse}
-          onChange={e => setInverse(e.target.value)}
-          placeholder="Reverse name (optional), e.g. is needed by"
-          aria-label="Reverse relationship name"
-          disabled={busy}
-        />
+        <>
+          <DirectionToggle twoWay={twoWay} onChange={setTwoWay} disabled={busy} label="New relationship" />
+          {!twoWay && (
+            <input
+              className="mt-add-input mt-add-inverse"
+              value={inverse}
+              onChange={e => setInverse(e.target.value)}
+              placeholder="Reverse name (optional), e.g. is needed by"
+              aria-label="Reverse relationship name"
+              disabled={busy}
+            />
+          )}
+        </>
       )}
     </form>
   )
@@ -278,7 +281,11 @@ export default function ManageTypesOverlay({
             <h3 id="mt-rels-title">Relationships</h3>
             <span className="mt-section-count">{relTypesList.length}</span>
           </div>
-          <p className="mt-explainer">How notes connect. Each one reads as a sentence from one note to another; the reverse name is how it reads the other way round.</p>
+          <p className="mt-explainer">
+            How notes connect. A <b>one-way</b> relationship reads differently from each end: “Algebra is a prerequisite of Calculus”
+            reads backwards as “Calculus requires Algebra” (its reverse name). A <b>two-way</b> relationship, like “related to”,
+            reads the same from both notes. Study Path orders what to learn using one-way relationships only.
+          </p>
 
           <ul className="mt-list">
             {relTypesList.map(r => (
@@ -291,7 +298,20 @@ export default function ManageTypesOverlay({
                     <TrashIcon />
                   </button>
                 </div>
+                <DirectionToggle twoWay={!!r.isBidirectional} label={r.name}
+                  onChange={isBidirectional => onUpdateRelType(r.id, { isBidirectional })} />
                 {/* How it reads, both ways */}
+                {r.isBidirectional ? (
+                  <div className="mt-sentences" style={{ '--rel': r.color || 'var(--text-2)' }}>
+                    <div className="mt-sentence">
+                      <span className="mt-node">A</span>
+                      <span className="mt-arrow" aria-hidden="true">↔</span>
+                      <span className="mt-verb">{r.name}</span>
+                      <span className="mt-node">B</span>
+                    </div>
+                    <p className="mt-sentence-note">Reads the same from either note.</p>
+                  </div>
+                ) : (
                 <div className="mt-sentences" style={{ '--rel': r.color || 'var(--text-2)' }}>
                   <div className="mt-sentence">
                     <span className="mt-node">A</span>
@@ -314,10 +334,16 @@ export default function ManageTypesOverlay({
                     <span className="mt-node">A</span>
                   </div>
                 </div>
+                )}
               </li>
             ))}
           </ul>
-          {relTypesList.length === 0 && <p className="mt-empty">No relationship types yet. Try "depends on" or "is part of".</p>}
+          {relTypesList.length === 0 && (
+            <div className="mt-empty">
+              <p>No relationship types yet. Start with one of these, or add your own below:</p>
+              <StarterTypes relTypesList={relTypesList} onCreateRelType={onCreateRelType} intro={false} />
+            </div>
+          )}
           <AddForm kind="relationship" usedColors={relTypesList.map(r => r.color)} onCreate={onCreateRelType} />
         </section>
       </div>

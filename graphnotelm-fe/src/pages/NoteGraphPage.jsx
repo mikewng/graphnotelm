@@ -101,7 +101,9 @@ export default function NoteGraphPage() {
   const nodeTitleRef = useRef('')        // ref — always has the latest title for saves
   const nodeNoteRef = useRef('')         // ref — no re-render on every keystroke
   const [localTags, setLocalTags] = useState([])
-  const [localRelDict, setLocalRelDict] = useState({})
+  // The selected note's own links: [{ targetNodeId, relationshipId }]. A list, not a map by
+  // target, so one note can link to another in more than one way.
+  const [localRels, setLocalRels] = useState([])
   const [connTarget, setConnTarget] = useState('')
   const [connRelType, setConnRelType] = useState('')
   const [connInverseTarget, setConnInverseTarget] = useState('')
@@ -145,7 +147,7 @@ export default function NoteGraphPage() {
       const newId = created.id
       for (const tagId of localTags)
         await noteNodeApi.addTag(id, newId, tagId)
-      for (const [targetNodeId, relationshipId] of Object.entries(localRelDict))
+      for (const { targetNodeId, relationshipId } of localRels)
         await noteNodeApi.addRelationship(id, newId, targetNodeId, relationshipId)
       for (const { sourceNodeId, relTypeId } of draftIncoming)
         await noteNodeApi.addRelationship(id, sourceNodeId, newId, relTypeId)
@@ -177,8 +179,8 @@ export default function NoteGraphPage() {
     return !!(nodeTitleRef.current.trim() || noteText)
   }
 
-  function handleRemoveDraftIncoming(sourceNodeId) {
-    setDraftIncoming(prev => prev.filter(r => r.sourceNodeId !== sourceNodeId))
+  function handleRemoveDraftIncoming(sourceNodeId, relTypeId) {
+    setDraftIncoming(prev => prev.filter(r => !(r.sourceNodeId === sourceNodeId && (!relTypeId || r.relTypeId === relTypeId))))
   }
 
   function handleNoteChange(v) {
@@ -311,11 +313,7 @@ export default function NoteGraphPage() {
     const node = graph.nodes?.[selectedNodeId]
     if (!node) return
     setLocalTags([...(node.tags || [])])
-    const dict = {}
-    for (const r of (node.relationships || [])) {
-      dict[r.targetNodeId] = r.relationshipId
-    }
-    setLocalRelDict(dict)
+    setLocalRels((node.relationships || []).map(r => ({ targetNodeId: r.targetNodeId, relationshipId: r.relationshipId })))
   }, [graph, selectedNodeId])
 
   // Flush any pending save before switching nodes, then reset state
@@ -340,6 +338,21 @@ export default function NoteGraphPage() {
     setSaveStatus('idle')
     clearTimeout(autoSaveTimer.current)
   }, [selectedNodeId])
+
+  // Closing or reloading the window within the autosave delay would drop the last edits,
+  // so send them as the page goes away.
+  useEffect(() => {
+    function flush() {
+      const nodeId = selectedNodeIdRef.current
+      if (!isUserEdit.current || !nodeId || nodeId === DRAFT_ID) return
+      clearTimeout(autoSaveTimer.current)
+      isUserEdit.current = false
+      noteNodeApi.saveContent(id, nodeId, { title: nodeTitleRef.current, note: nodeNoteRef.current }, { keepalive: true })
+        .catch(() => {})
+    }
+    window.addEventListener('pagehide', flush)
+    return () => window.removeEventListener('pagehide', flush)
+  }, [id])
 
 
   // Keyboard shortcuts for back/forward navigation
@@ -474,10 +487,19 @@ export default function NoteGraphPage() {
   if (!graph) return <div style={{ padding: 16 }}>{error || 'Loading...'}</div>
 
   // ── NoteNode CRUD ──────────────────────────────────────────────────────────
-  function handleCreateNode() {
-    if (selectedNodeId === DRAFT_ID) return  // already drafting
-    draftFolderIdRef.current = null
-    setDraftFolderId(null)
+  // Starts a new draft note, filed into folderId when given (e.g. "New note here" on a folder).
+  // Buttons pass their click event, so anything but a string id means "no folder".
+  function handleCreateNode(folderId = null) {
+    const folder = typeof folderId === 'string' && graph.folders?.[folderId] ? folderId : null
+    if (selectedNodeId === DRAFT_ID) {
+      // Already drafting: keep the text, just file it where asked.
+      if (folder) { draftFolderIdRef.current = folder; setDraftFolderId(folder) }
+      return
+    }
+    // The draft opens in the editor, so leave the table, flashcards or review for it.
+    if (mainView !== 'editor') selectMainView('editor')
+    draftFolderIdRef.current = folder
+    setDraftFolderId(folder)
     clearTimeout(autoSaveTimer.current)
     isUserEdit.current = false
     setNodeTitle('')
@@ -485,7 +507,7 @@ export default function NoteGraphPage() {
     nodeNoteRef.current = ''
     setNoteLoadVersion(v => v + 1)
     setLocalTags([])
-    setLocalRelDict({})
+    setLocalRels([])
     setDraftIncoming([])
     const newHistory = [...nodeHistory.slice(0, historyIdx + 1), DRAFT_ID]
     setNodeHistory(newHistory)
@@ -689,7 +711,9 @@ export default function NoteGraphPage() {
   async function handleAddConnection() {
     if (!connTarget || !connRelType || connTarget === selectedNodeId) return
     if (selectedNodeId === DRAFT_ID) {
-      setLocalRelDict(prev => ({ ...prev, [connTarget]: connRelType }))
+      setLocalRels(prev => prev.some(r => r.targetNodeId === connTarget && r.relationshipId === connRelType)
+        ? prev
+        : [...prev, { targetNodeId: connTarget, relationshipId: connRelType }])
       setConnTarget('')
       setConnRelType('')
       return
@@ -708,7 +732,9 @@ export default function NoteGraphPage() {
   async function handleAddInverseConnection() {
     if (!connInverseTarget || !connInverseRelType || connInverseTarget === selectedNodeId) return
     if (selectedNodeId === DRAFT_ID) {
-      setDraftIncoming(prev => [...prev, { sourceNodeId: connInverseTarget, relTypeId: connInverseRelType }])
+      setDraftIncoming(prev => prev.some(r => r.sourceNodeId === connInverseTarget && r.relTypeId === connInverseRelType)
+        ? prev
+        : [...prev, { sourceNodeId: connInverseTarget, relTypeId: connInverseRelType }])
       setConnInverseTarget('')
       setConnInverseRelType('')
       return
@@ -724,21 +750,18 @@ export default function NoteGraphPage() {
     } catch (err) { showError(err.message) }
   }
 
-  async function handleRemoveConnection(targetNodeId) {
+  // Removes one of this note's own links: the one to targetNodeId of that relationship type.
+  async function handleRemoveConnection(targetNodeId, relationshipId) {
+    const isThisLink = r => r.targetNodeId === targetNodeId && r.relationshipId === relationshipId
     if (selectedNodeId === DRAFT_ID) {
-      setLocalRelDict(prev => {
-        const next = { ...prev }
-        delete next[targetNodeId]
-        return next
-      })
+      setLocalRels(prev => prev.filter(r => !isThisLink(r)))
       return
     }
-    const relationshipId = localRelDict[targetNodeId]
     if (!relationshipId) return
     try {
       await noteNodeApi.removeRelationship(id, selectedNodeId, targetNodeId, relationshipId)
       updateNodeInGraph(selectedNodeId, node => ({
-        relationships: (node.relationships || []).filter(r => r.targetNodeId !== targetNodeId),
+        relationships: (node.relationships || []).filter(r => !isThisLink(r)),
       }))
     } catch (err) { showError(err.message) }
   }
@@ -746,7 +769,7 @@ export default function NoteGraphPage() {
   // Removes a link another note made to this one (the other note owns that edge).
   async function handleRemoveIncomingConnection(sourceNodeId, relationshipId) {
     if (selectedNodeId === DRAFT_ID) {
-      handleRemoveDraftIncoming(sourceNodeId)
+      handleRemoveDraftIncoming(sourceNodeId, relationshipId)
       return
     }
     try {
@@ -771,10 +794,12 @@ export default function NoteGraphPage() {
       onConfirm: async ({ folderName, folderColor }) => {
         try {
           const result = await folderApi.create(id, { folderName, folderColor })
-          setGraph(prev => ({
-            ...prev,
-            folders: { ...prev.folders, [result.id]: { name: folderName, color: folderColor } },
-          }))
+          // The server files a new folder last; mirror that so it doesn't jump to the top.
+          setGraph(prev => {
+            const orders = Object.values(prev.folders || {}).map(f => f.order ?? 0)
+            const order = orders.length ? Math.max(...orders) + 1 : 0
+            return { ...prev, folders: { ...prev.folders, [result.id]: { name: folderName, color: folderColor, order } } }
+          })
         } catch (err) { showError(err.message) }
       },
     })
@@ -795,7 +820,7 @@ export default function NoteGraphPage() {
           await folderApi.edit(id, folderId, { id: folderId, folderName, folderColor })
           setGraph(prev => ({
             ...prev,
-            folders: { ...prev.folders, [folderId]: { name: folderName, color: folderColor } },
+            folders: { ...prev.folders, [folderId]: { ...prev.folders?.[folderId], name: folderName, color: folderColor } },
           }))
         } catch (err) { showError(err.message) }
       },
@@ -900,9 +925,9 @@ export default function NoteGraphPage() {
     })
   }
 
-  async function createRelType({ name, inverse, color }) {
+  async function createRelType({ name, inverse, color, isBidirectional = false }) {
     try {
-      await relationshipApi.create(id, { type: name, inverse: inverse || '', color })
+      await relationshipApi.create(id, { type: name, inverse: isBidirectional ? '' : inverse || '', color, isBidirectional })
       await loadGraph()
       return true
     } catch (err) { showError(err.message); return false }
@@ -917,6 +942,7 @@ export default function NoteGraphPage() {
         type: changes.name ?? existing.name,
         inverse: changes.inverse ?? existing.inverse ?? '',
         color: changes.color ?? existing.color,
+        isBidirectional: changes.isBidirectional ?? !!existing.isBidirectional,
       })
       await loadGraph()
       return true
@@ -1123,7 +1149,7 @@ export default function NoteGraphPage() {
                 draftIncoming={draftIncoming}
                 onRemoveDraftIncoming={handleRemoveDraftIncoming}
                 localTags={localTags}
-                localRelDict={localRelDict}
+                localRels={localRels}
                 connTarget={connTarget} setConnTarget={setConnTarget}
                 connRelType={connRelType} setConnRelType={setConnRelType}
                 connInverseTarget={connInverseTarget} setConnInverseTarget={setConnInverseTarget}
@@ -1134,6 +1160,7 @@ export default function NoteGraphPage() {
                 onAddInverseConnection={handleAddInverseConnection}
                 onRemoveConnection={handleRemoveConnection}
                 onRemoveIncoming={handleRemoveIncomingConnection}
+                onCreateRelType={createRelType}
                 onNavigate={navigateTo}
                 isPinned={selectedNodeId !== '__draft__' && pinnedNodeIds.has(selectedNodeId)}
                 onTogglePin={() => handleTogglePin(selectedNodeId)}
@@ -1378,7 +1405,7 @@ export default function NoteGraphPage() {
               onCardsChanged={loadReviewSummary}
               saveStatus={saveStatus}
               localTags={localTags}
-              localRelDict={localRelDict}
+              localRels={localRels}
               connTarget={connTarget} setConnTarget={setConnTarget}
               connRelType={connRelType} setConnRelType={setConnRelType}
               connInverseTarget={connInverseTarget} setConnInverseTarget={setConnInverseTarget}
@@ -1397,7 +1424,8 @@ export default function NoteGraphPage() {
               onAddConnection={handleAddConnection}
               onAddInverseConnection={handleAddInverseConnection}
               onRemoveConnection={handleRemoveConnection}
-                onRemoveIncoming={handleRemoveIncomingConnection}
+              onRemoveIncoming={handleRemoveIncomingConnection}
+              onCreateRelType={createRelType}
               onNavigate={navigateTo}
               onCreateNode={handleCreateNode}
               isPinned={selectedNodeId !== '__draft__' && pinnedNodeIds.has(selectedNodeId)}

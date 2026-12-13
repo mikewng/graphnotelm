@@ -39,5 +39,8 @@ namespace graphnotelm.API.Mcp
 
         [Description("Optional inverse label for this relationship type (e.g. 'required by'). Only needs to be set once per unique relationship name.")]
         public string? InverseRelationshipName { get; set; }
+
+        [Description("True for a two-way relationship type that reads the same from either note (e.g. 'related to', 'contrasts with'). Two-way types are ignored by prerequisite analyses. Only needs to be set once per unique relationship name.")]
+        public bool IsBidirectional { get; set; }
     }
 }

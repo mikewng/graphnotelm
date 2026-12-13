@@ -68,9 +68,20 @@ namespace graphnotelm.Core.Services
 
             editRelationshipRequest.ApplyTo(relationship);
 
+            // Turning a type two-way makes "A → B" and "B → A" the same link, so keep one of each pair.
+            var affectedNodes = new List<NoteNode>();
+            if (editRelationshipRequest.IsBidirectional is bool isBidirectional)
+            {
+                if (isBidirectional && !relationship.IsBidirectional)
+                    affectedNodes = MergeReciprocalLinks(await _noteNodeRepository.GetNodesReferencingIdAsync(noteGraphId, relationId, ct), relationId);
+                relationship.IsBidirectional = isBidirectional;
+            }
+
             try
             {
                 await _noteGraphRepository.SaveAsync(graphData);
+                if (affectedNodes.Count > 0)
+                    await _noteNodeRepository.SaveManyAsync(noteGraphId, affectedNodes);
                 return Result<EditRelationshipResponse>.Ok(new EditRelationshipResponse());
             }
             catch
@@ -130,6 +141,13 @@ namespace graphnotelm.Core.Services
                 return Result<AddNodeRelationshipResponse>.Fail("Relationship type not found in graph.");
             if (node.Relationships.Any(r => r.TargetNodeId == request.TargetNodeId && r.RelationshipId == request.RelationshipId))
                 return Result<AddNodeRelationshipResponse>.Fail("This relationship already exists on the node.");
+            if (graphData.Relationships[request.RelationshipId].IsBidirectional)
+            {
+                // A two-way link from the other note already says the same thing.
+                var target = await _noteNodeRepository.GetByIdAsync(noteGraphId, request.TargetNodeId, ct);
+                if (target is not null && target.Relationships.Any(r => r.TargetNodeId == noteNodeId && r.RelationshipId == request.RelationshipId))
+                    return Result<AddNodeRelationshipResponse>.Fail("These notes are already linked this way.");
+            }
 
             node.Relationships.Add(new NodeRelationship { TargetNodeId = request.TargetNodeId, RelationshipId = request.RelationshipId });
 
@@ -142,6 +160,29 @@ namespace graphnotelm.Core.Services
             {
                 return Result<AddNodeRelationshipResponse>.Fail("Failed to add relationship to node.");
             }
+        }
+
+        // For each pair of notes linked both ways by this type, drops the link on the note whose id
+        // sorts last (so the result doesn't depend on load order). Returns the notes that changed.
+        public static List<NoteNode> MergeReciprocalLinks(IEnumerable<NoteNode> nodes, Guid relationId)
+        {
+            var nodeList = nodes.ToList();
+            var links = nodeList
+                .SelectMany(n => n.Relationships
+                    .Where(r => r.RelationshipId == relationId)
+                    .Select(r => (Source: n.Id, Target: r.TargetNodeId)))
+                .ToHashSet();
+
+            var changed = new List<NoteNode>();
+            foreach (var node in nodeList)
+            {
+                var removed = node.Relationships.RemoveAll(r => r.RelationshipId == relationId
+                    && links.Contains((r.TargetNodeId, node.Id))
+                    && node.Id.CompareTo(r.TargetNodeId) > 0);
+                if (removed > 0)
+                    changed.Add(node);
+            }
+            return changed;
         }
 
         public async Task<Result<RemoveNodeRelationshipResponse>> RemoveRelationshipFromNode(Guid noteGraphId, Guid noteNodeId, Guid targetNodeId, Guid relationshipId, CancellationToken ct)

@@ -72,6 +72,18 @@ namespace graphnotelm.Tests
         }
 
         [Fact]
+        public void FindLearningOrder_TwoWayRelationship_ExplainsItCannotOrder()
+        {
+            _document.Relationships[_relatedTo].IsBidirectional = true;
+            var target = AddNode("Target");
+
+            var result = Tools().FindLearningOrder(target.Id, "related to");
+
+            Assert.Empty(result.Order);
+            Assert.Equal("'related to' is a two-way relationship, so it can't say which note comes first. One-way types: prerequisite to.", result.Error);
+        }
+
+        [Fact]
         public void FindLearningOrder_UnknownNode_ReturnsErrorInsteadOfThrowing()
         {
             AddNode("Target");

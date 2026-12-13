@@ -85,7 +85,10 @@ export default function StudyPathPanel({
   // Saved picks can outlive their notes or relationship types — treat those as unset.
   const start = titleById.has(startId) ? startId : ''
   const target = titleById.has(targetId) ? targetId : ''
-  const relationship = relTypesList.some(r => r.id === relationshipId) ? relationshipId : ''
+  // Two-way relationships give no order, so prerequisite modes can't follow them.
+  const usesPrerequisites = PREREQUISITE_MODES.has(mode)
+  const usable = r => !(usesPrerequisites && r.isBidirectional)
+  const relationship = relTypesList.some(r => r.id === relationshipId && usable(r)) ? relationshipId : ''
   const relName = relTypesList.find(r => r.id === relationship)?.name
 
   // Bottlenecks and ready-to-learn look at the whole graph, so they need neither note.
@@ -249,10 +252,8 @@ export default function StudyPathPanel({
   }
 
   const prompt = mode === 'order' ? 'Pick a goal note.' : mode === 'frontier' ? 'Pick a start note.' : 'Pick a start and a target note.'
-  const firstLabel = orderDirection === 'Outgoing' ? 'A' : 'B'
-  const orderHint = relName
-    ? `"A ${relName} B" → learn ${firstLabel} first`
-    : `Every edge A → B → learn ${firstLabel} first`
+  const orderSentence = relName ? `“A ${relName} B”` : 'a link from A to B'
+  const hasTwoWay = relTypesList.some(r => r.isBidirectional)
 
   const headerActions = !showGraph && highlight
     ? <button className="btn-ghost" onClick={onShowGraph}>Show on graph</button>
@@ -292,19 +293,28 @@ export default function StudyPathPanel({
         <div className="study-field">
           <label>Relationship</label>
           <select value={relationship} onChange={e => setRelationshipId(e.target.value)}>
-            <option value="">All relationships</option>
-            {relTypesList.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
+            <option value="">{usesPrerequisites && hasTwoWay ? 'All one-way relationships' : 'All relationships'}</option>
+            {relTypesList.map(r => (
+              <option key={r.id} value={r.id} disabled={!usable(r)}>
+                {r.name}{r.isBidirectional ? (usable(r) ? ' (both ways)' : ' (both ways: no order)') : ''}
+              </option>
+            ))}
           </select>
         </div>
-        {PREREQUISITE_MODES.has(mode) ? (
+        {usesPrerequisites ? (
           <div className="study-field">
-            <label>Learn first</label>
+            <label>In {orderSentence}, learn first</label>
             <Segmented
-              options={[{ id: 'Outgoing', label: 'Source' }, { id: 'Incoming', label: 'Target' }]}
+              options={[{ id: 'Outgoing', label: 'A' }, { id: 'Incoming', label: 'B' }]}
               value={orderDirection}
               onChange={setOrderDirection}
             />
-            <span className="study-field-hint">{orderHint}</span>
+            <span className="study-field-hint">
+              {orderDirection === 'Outgoing'
+                ? 'For relationships like “is a prerequisite of”.'
+                : 'For relationships like “requires” or “depends on”.'}
+              {hasTwoWay && ' Two-way relationships are left out: they give no order.'}
+            </span>
           </div>
         ) : (
           <div className="study-field">

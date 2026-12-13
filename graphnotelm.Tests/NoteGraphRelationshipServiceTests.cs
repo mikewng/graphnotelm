@@ -110,6 +110,48 @@ namespace graphnotelm.Tests
         }
 
         [Fact]
+        public async Task EditRelationship_WithoutBidirectional_KeepsIt()
+        {
+            var document = AuthorizeFullDocument();
+            var relId = Guid.NewGuid();
+            document.Relationships[relId] = new RelationshipDefinition { Name = "related to", IsBidirectional = true };
+
+            var result = await _service.EditRelationshipByIds(
+                new EditRelationshipRequest { Type = "related to", Color = "#fff", Inverse = "" },
+                _graphId, relId, CancellationToken.None);
+
+            Assert.True(result.Success);
+            Assert.True(document.Relationships[relId].IsBidirectional);
+        }
+
+        [Fact]
+        public async Task EditRelationship_MadeTwoWay_MergesReciprocalLinks()
+        {
+            var document = AuthorizeFullDocument();
+            var relId = Guid.NewGuid();
+            document.Relationships[relId] = new RelationshipDefinition { Name = "related to" };
+            var a = TestData.NewNode("A");
+            var b = TestData.NewNode("B");
+            var c = TestData.NewNode("C");
+            a.Relationships.Add(new NodeRelationship { TargetNodeId = b.Id, RelationshipId = relId });
+            b.Relationships.Add(new NodeRelationship { TargetNodeId = a.Id, RelationshipId = relId });
+            a.Relationships.Add(new NodeRelationship { TargetNodeId = c.Id, RelationshipId = relId });
+            foreach (var n in new[] { a, b, c }) document.Nodes[n.Id] = n;
+
+            var result = await _service.EditRelationshipByIds(
+                new EditRelationshipRequest { Type = "related to", Color = "#fff", Inverse = "", IsBidirectional = true },
+                _graphId, relId, CancellationToken.None);
+
+            Assert.True(result.Success);
+            Assert.True(document.Relationships[relId].IsBidirectional);
+            // One A–B link is left, and the unrelated A → C link is untouched.
+            var abLinks = a.Relationships.Count(r => r.TargetNodeId == b.Id) + b.Relationships.Count(r => r.TargetNodeId == a.Id);
+            Assert.Equal(1, abLinks);
+            Assert.Contains(a.Relationships, r => r.TargetNodeId == c.Id);
+            _nodeRepoMock.Verify(r => r.SaveManyAsync(_graphId, It.Is<IEnumerable<NoteNode>>(nodes => nodes.Count() == 1)), Times.Once);
+        }
+
+        [Fact]
         public async Task DeleteRelationship_RemovesDefinitionAndNodeEdges()
         {
             var document = AuthorizeFullDocument();
@@ -210,6 +252,45 @@ namespace graphnotelm.Tests
 
             Assert.False(result.Success);
             Assert.Equal("This relationship already exists on the node.", result.Error);
+        }
+
+        [Fact]
+        public async Task AddRelationshipToNode_TwoWayAlreadyLinkedFromOtherNote_Fails()
+        {
+            var document = AuthorizeFullDocument();
+            var relId = Guid.NewGuid();
+            document.Relationships[relId] = new RelationshipDefinition { Name = "related to", IsBidirectional = true };
+            var node = TestData.NewNode();
+            var target = TestData.NewNode();
+            target.Relationships.Add(new NodeRelationship { TargetNodeId = node.Id, RelationshipId = relId });
+            document.Nodes[node.Id] = node;
+            document.Nodes[target.Id] = target;
+
+            var result = await _service.AddRelationshipToNode(
+                new AddNodeRelationshipRequest { TargetNodeId = target.Id, RelationshipId = relId },
+                _graphId, node.Id, CancellationToken.None);
+
+            Assert.False(result.Success);
+            Assert.Equal("These notes are already linked this way.", result.Error);
+        }
+
+        [Fact]
+        public async Task AddRelationshipToNode_OneWayReverseLink_IsAllowed()
+        {
+            var document = AuthorizeFullDocument();
+            var relId = Guid.NewGuid();
+            document.Relationships[relId] = new RelationshipDefinition { Name = "cites" };
+            var node = TestData.NewNode();
+            var target = TestData.NewNode();
+            target.Relationships.Add(new NodeRelationship { TargetNodeId = node.Id, RelationshipId = relId });
+            document.Nodes[node.Id] = node;
+            document.Nodes[target.Id] = target;
+
+            var result = await _service.AddRelationshipToNode(
+                new AddNodeRelationshipRequest { TargetNodeId = target.Id, RelationshipId = relId },
+                _graphId, node.Id, CancellationToken.None);
+
+            Assert.True(result.Success);
         }
 
         [Fact]

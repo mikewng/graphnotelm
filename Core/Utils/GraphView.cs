@@ -16,6 +16,7 @@ namespace graphnotelm.Core.Utils
         private readonly Dictionary<Guid, List<NodeRelationship>> _adjacency;
         private readonly Dictionary<Guid, List<NodeRelationship>> _reverseAdjacency;
         private readonly Dictionary<Guid, NoteNode> _nodes;
+        private readonly HashSet<Guid> _bidirectionalIds;
         private readonly DateTime _asOf;
 
         // Confidence fades with time, so a view reads it as of one moment — now by default.
@@ -26,6 +27,10 @@ namespace graphnotelm.Core.Utils
             _nodes = graph.Nodes;
             _adjacency = new();
             _reverseAdjacency = new();
+            _bidirectionalIds = graph.Relationships
+                .Where(r => r.Value.IsBidirectional)
+                .Select(r => r.Key)
+                .ToHashSet();
 
             foreach (var (nodeId, node) in graph.Nodes)
             {
@@ -59,18 +64,30 @@ namespace graphnotelm.Core.Utils
         public List<Guid> GetNeighbors(Guid nodeId)
             => GetNeighbors(nodeId, EdgeDirection.Both);
 
+        // Whether edges of this relationship type read the same both ways.
+        public bool IsBidirectional(Guid relationshipId) => _bidirectionalIds.Contains(relationshipId);
+
         // Neighbors across edges of the given relationship types (null = every type),
-        // following edges forward, backward, or both ways.
-        public List<Guid> GetNeighbors(Guid nodeId, EdgeDirection direction, IReadOnlySet<Guid>? relationshipIds = null)
+        // following edges forward, backward, or both ways. Two-way edges have no direction, so
+        // they're followed both ways whatever the direction asked for; with includeBidirectional
+        // false they're skipped instead, for analyses that need an order (prerequisites).
+        public List<Guid> GetNeighbors(
+            Guid nodeId,
+            EdgeDirection direction,
+            IReadOnlySet<Guid>? relationshipIds = null,
+            bool includeBidirectional = true)
         {
             IEnumerable<NodeRelationship> edges = direction switch
             {
-                EdgeDirection.Outgoing => GetOutgoing(nodeId),
-                EdgeDirection.Incoming => GetIncoming(nodeId),
+                EdgeDirection.Outgoing => GetOutgoing(nodeId)
+                    .Concat(GetIncoming(nodeId).Where(e => IsBidirectional(e.RelationshipId))),
+                EdgeDirection.Incoming => GetIncoming(nodeId)
+                    .Concat(GetOutgoing(nodeId).Where(e => IsBidirectional(e.RelationshipId))),
                 _ => GetOutgoing(nodeId).Concat(GetIncoming(nodeId)),
             };
 
             return edges
+                .Where(e => includeBidirectional || !IsBidirectional(e.RelationshipId))
                 .Where(e => relationshipIds is null || relationshipIds.Contains(e.RelationshipId))
                 .Select(e => e.TargetNodeId)
                 .Where(HasNode) // skip edges still pointing at a deleted node
@@ -78,18 +95,17 @@ namespace graphnotelm.Core.Utils
                 .ToList();
         }
 
-        // Finds nodes with no incoming edges — root concepts
+        // Finds nodes with no incoming edges — root concepts. Two-way edges give no
+        // hierarchy, so they don't count.
         public List<Guid> GetRootNodes()
             => _document.Nodes.Keys
-                .Where(id => !_reverseAdjacency.ContainsKey(id)
-                             || _reverseAdjacency[id].Count == 0)
+                .Where(id => !GetIncoming(id).Any(e => !IsBidirectional(e.RelationshipId)))
                 .ToList();
 
-        // Finds nodes with no outgoing edges — leaf concepts
+        // Finds nodes with no outgoing edges — leaf concepts. Two-way edges don't count.
         public List<Guid> GetLeafNodes()
             => _document.Nodes.Keys
-                .Where(id => !_adjacency.ContainsKey(id)
-                             || _adjacency[id].Count == 0)
+                .Where(id => !GetOutgoing(id).Any(e => !IsBidirectional(e.RelationshipId)))
                 .ToList();
     }
 }

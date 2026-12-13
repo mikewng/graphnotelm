@@ -21,8 +21,9 @@ namespace graphnotelm.Core.Services
                 var target = graph.GetNode(edge.TargetNodeId);
                 var relName = document.Relationships.TryGetValue(edge.RelationshipId, out var outRel)
                     ? outRel.Name : "relates to";
+                var arrow = outRel?.IsBidirectional == true ? "↔" : "→";
                 neighborContext.AppendLine(
-                    $"- THIS NODE [{relName}] → {target.Title}: \"{target.Note}\"");
+                    $"- THIS NODE [{relName}] {arrow} {target.Title}: \"{target.Note}\"");
             }
 
             foreach (var edge in incoming)
@@ -31,8 +32,10 @@ namespace graphnotelm.Core.Services
                 var source = graph.GetNode(edge.TargetNodeId);
                 var relName = document.Relationships.TryGetValue(edge.RelationshipId, out var inRel)
                     ? inRel.Name : "relates to";
-                neighborContext.AppendLine(
-                    $"- {source.Title} [{relName}] → THIS NODE: \"{source.Note}\"");
+                // A two-way link reads the same from this side.
+                neighborContext.AppendLine(inRel?.IsBidirectional == true
+                    ? $"- THIS NODE [{relName}] ↔ {source.Title}: \"{source.Note}\""
+                    : $"- {source.Title} [{relName}] → THIS NODE: \"{source.Note}\"");
             }
 
             var systemPrompt = $"""
@@ -83,7 +86,7 @@ namespace graphnotelm.Core.Services
 
             var relationships = new StringBuilder();
             foreach (var (id, rel) in document.Relationships)
-                relationships.AppendLine($"- {id}: {rel.Name} (inverse: {rel.Inverse})");
+                relationships.AppendLine($"- {id}: {DescribeType(rel)}");
 
             var nodes = new StringBuilder();
             foreach (var (id, node) in document.Nodes)
@@ -138,7 +141,7 @@ namespace graphnotelm.Core.Services
                 Extract the following:
                 - nodes: the key concepts, entities, or topics in the document. Each node needs a short title, a concise note summarizing that concept, and a list of tag names (from the tags you define) that apply to it.
                 - tags: category labels that could apply to multiple nodes (e.g. "Person", "Concept", "Event", "Technology"). Keep the list small and meaningful. Define these BEFORE assigning them to nodes.
-                - relationshipTypes: named relationship types that describe how nodes connect (e.g. "influences", "is part of", "causes", "depends on"). Include an inverse label for each.
+                - relationshipTypes: named relationship types that describe how nodes connect (e.g. "influences", "is part of", "causes", "depends on"). Include an inverse label for each, or mark it "bidirectional": true when it reads the same both ways (e.g. "related to", "contrasts with").
 
                 Do NOT wire any relationships between nodes yet — that comes in a second step.
                 Each node's "tags" array must only contain names that appear in the top-level "tags" list.
@@ -151,7 +154,7 @@ namespace graphnotelm.Core.Services
                   "graphName": "string",
                   "nodes": [{ "title": "string", "note": "string", "tags": ["tag name", ...] }],
                   "tags": [{ "name": "string" }],
-                  "relationshipTypes": [{ "name": "string", "inverse": "string" }]
+                  "relationshipTypes": [{ "name": "string", "inverse": "string", "bidirectional": false }]
                 }
                 Do not wrap the JSON in a code fence. No preamble, no explanation.
                 """;
@@ -167,7 +170,7 @@ namespace graphnotelm.Core.Services
 
             var relTypeList = new StringBuilder();
             foreach (var (id, rel) in relationshipTypes)
-                relTypeList.AppendLine($"- {id}: {rel.Name} (inverse: {rel.Inverse})");
+                relTypeList.AppendLine($"- {id}: {DescribeType(rel)}");
 
             var systemPrompt = """
                 You are wiring relationships between nodes in a knowledge graph.
@@ -180,6 +183,7 @@ namespace graphnotelm.Core.Services
                 Determine which directional relationships exist between nodes based on the document.
                 Only use the exact GUIDs provided — do not invent new ones.
                 A node may have multiple relationships. Not every node needs to be connected.
+                For a two-way relationship type, list each pair of nodes once, in either order.
 
                 Respond ONLY with a raw JSON object in this exact schema:
                 {
@@ -220,6 +224,12 @@ namespace graphnotelm.Core.Services
             }
             return new LLMPrompt();
         }
+
+        // How a relationship type reads, for prompts: a two-way type reads the same both ways.
+        private static string DescribeType(RelationshipDefinition rel)
+            => rel.IsBidirectional
+                ? $"{rel.Name} (two-way: reads the same from either note)"
+                : $"{rel.Name} (inverse: {rel.Inverse})";
 
         private static string Truncate(string text, int maxLength)
             => text.Length <= maxLength ? text : text[..maxLength] + "…";

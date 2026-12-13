@@ -45,7 +45,11 @@ Notes are written in a rich text editor with bold, italic, underline, strikethro
 <img width="925" height="693" alt="image" src="https://github.com/user-attachments/assets/b1a21a56-a788-46fc-ae79-14af4eb37c04" />
 
 ### Connections Between Notes
-Notes connect through relationship types you define, each with a direction, a color, and an optional inverse name, so "prerequisite to" reads as "has prerequisite" from the other side. The note editor groups a note's connections by relationship type, and hovering a linked note shows a preview of it.
+Notes connect through relationship types you define, each with a color and a direction:
+- **One-way** relationships read differently from each end, and can have an inverse name, so "is a prerequisite of" reads as "requires" from the other side. Study Path uses these to work out what to learn first.
+- **Two-way** relationships, like "related to" or "contrasts with", read the same from either note. They're drawn without arrowheads, searches (Frontier, Weakest path) follow them both ways, and prerequisite analyses (Order, Bottlenecks, Ready) leave them out, since they give no order.
+
+A new notegraph offers a few starter types, so the first link is one click away. The note editor groups a note's connections into links from it, links to it, and two-way links, and hovering a linked note shows a preview of it.
 
 ### Importable and Exportable NoteGraphs as JSON
 Export a notegraph as JSON at any point and import it again later, whether on another install or another account. Exports include each note's flashcards and review progress, so nothing is lost along the way. In addition, since all information is encapsulated within the JSON, this means that you are not limited to the NoteGraph UI. As long as your UI is able to parse the JSON file, you can create your own views.

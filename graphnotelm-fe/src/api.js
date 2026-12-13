@@ -124,9 +124,10 @@ export const noteNodeApi = {
   get: (graphId, nodeId) =>
     request(`/NoteGraph/id/${graphId}/node/${nodeId}`),
 
-  // Save title + note only
-  saveContent: (graphId, nodeId, data) =>
-    request(`/NoteGraph/id/${graphId}/node/${nodeId}/content`, { method: 'PATCH', body: JSON.stringify(data) }),
+  // Save title + note only. keepalive lets a save started as the window closes still finish
+  // (browsers cap such a request at 64 KB; a larger note is saved by the regular autosave).
+  saveContent: (graphId, nodeId, data, { keepalive = false } = {}) =>
+    request(`/NoteGraph/id/${graphId}/node/${nodeId}/content`, { method: 'PATCH', body: JSON.stringify(data), ...(keepalive && { keepalive: true }) }),
 
   // Per-tag assignment
   addTag: (graphId, nodeId, tagId) =>

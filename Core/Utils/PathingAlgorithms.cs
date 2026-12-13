@@ -121,7 +121,8 @@ namespace graphnotelm.Core.Utils
 
         /// <summary>
         /// Orders the target node and everything it transitively depends on so that each node
-        /// comes after its prerequisites (Kahn's algorithm). With Outgoing, an edge points from a
+        /// comes after its prerequisites (Kahn's algorithm). Two-way relationships give no order and are
+        /// ignored. With Outgoing, an edge points from a
         /// prerequisite to the node that needs it (e.g. "prerequisite to"); with Incoming, it points
         /// from a node to its prerequisite (e.g. "depends on"). Nodes in a prerequisite cycle are
         /// ordered as one group, after every prerequisite outside the cycle, and the group is also
@@ -143,7 +144,8 @@ namespace graphnotelm.Core.Utils
                 return result;
 
             var towardPrerequisites = direction == EdgeDirection.Outgoing ? EdgeDirection.Incoming : EdgeDirection.Outgoing;
-            List<Guid> PrerequisitesOf(Guid nodeId) => graph.GetNeighbors(nodeId, towardPrerequisites, relationshipIds);
+            // Two-way edges give no order, so they never make one note a prerequisite of another.
+            List<Guid> PrerequisitesOf(Guid nodeId) => graph.GetNeighbors(nodeId, towardPrerequisites, relationshipIds, includeBidirectional: false);
 
             // The target plus every node it transitively depends on.
             var required = new HashSet<Guid>() { targetNodeId };
@@ -238,10 +240,10 @@ namespace graphnotelm.Core.Utils
 
             var towardPrerequisites = direction == EdgeDirection.Outgoing ? EdgeDirection.Incoming : EdgeDirection.Outgoing;
             var prerequisitesOf = graph.AllNodes.Keys.ToDictionary(id => id,
-                id => graph.GetNeighbors(id, towardPrerequisites, relationshipIds));
+                id => graph.GetNeighbors(id, towardPrerequisites, relationshipIds, includeBidirectional: false));
             bool IsKnown(Guid nodeId) => graph.GetConfidence(nodeId) >= minConfidence;
             bool IsLinked(Guid nodeId) => prerequisitesOf[nodeId].Count > 0
-                || graph.GetNeighbors(nodeId, direction, relationshipIds).Count > 0;
+                || graph.GetNeighbors(nodeId, direction, relationshipIds, includeBidirectional: false).Count > 0;
 
             var ready = new List<Guid>();
             foreach (List<Guid> group in StronglyConnectedComponents(prerequisitesOf.Keys, id => prerequisitesOf[id]))
@@ -280,7 +282,7 @@ namespace graphnotelm.Core.Utils
 
             // Each node's dependents are walked once per search, so read them once up front.
             var dependentsOf = graph.AllNodes.Keys.ToDictionary(id => id,
-                id => graph.GetNeighbors(id, direction, relationshipIds));
+                id => graph.GetNeighbors(id, direction, relationshipIds, includeBidirectional: false));
 
             // One search per node keeps counts exact; summing dependents' own counts would count
             // a node reached along two routes twice.

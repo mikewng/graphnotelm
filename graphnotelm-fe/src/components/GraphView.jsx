@@ -312,7 +312,9 @@ const GraphView = forwardRef(function GraphView({
       // Reverse adjacency built once — avoids rescanning every node's
       // relationships for every node on every iteration.
       const incoming = {}
+      // Two-way links give no hierarchy (and would otherwise push each other down a level).
       nodes.forEach(s => (s.relationships || []).forEach(r => {
+        if (relDefs[r.relationshipId]?.isBidirectional) return
         ;(incoming[r.targetNodeId] ||= []).push(s.id)
       }))
       for (let iter = 0; iter < nodes.length; iter++) {
@@ -540,7 +542,8 @@ const GraphView = forwardRef(function GraphView({
       .attr('class', 'graph-link')
       .attr('stroke', d => relDefs[d.relationshipId]?.color || text2)
       .style('color', d => relDefs[d.relationshipId]?.color || text2)
-      .attr('marker-end', 'url(#arrow)')
+      // Two-way relationships read the same from either end, so they get no arrowhead.
+      .attr('marker-end', d => relDefs[d.relationshipId]?.isBidirectional ? null : 'url(#arrow)')
       .style('pointer-events', 'none')
       .style('stroke-width', '2px')
 
@@ -555,9 +558,13 @@ const GraphView = forwardRef(function GraphView({
       .style('cursor', 'pointer')
       .on('mouseover', (event, d) => {
         link.classed('highlighted', l => l === d)
-        const label = relDefs[d.relationshipId]?.name || ''
-        if (label) {
-          tooltip.text(label)
+        const rel = relDefs[d.relationshipId]
+        if (rel?.name) {
+          // Spell the link out as a sentence, so its direction is clear without reading arrowheads.
+          const title = n => n?.title || '(untitled)'
+          tooltip.text(rel.isBidirectional
+            ? `${title(d.source)} ↔ ${rel.name} ↔ ${title(d.target)}`
+            : `${title(d.source)} → ${rel.name} → ${title(d.target)}`)
             .style('left', (event.offsetX + 12) + 'px')
             .style('top', (event.offsetY - 8) + 'px')
             .style('opacity', '1')
@@ -1405,14 +1412,18 @@ const GraphView = forwardRef(function GraphView({
 
                 {relTypesInUse.length > 0 && (
                   <div className="graph-legend-section">
-                    <div className="graph-legend-label">Arrows = relationships</div>
+                    <div className="graph-legend-label">Relationships</div>
                     {relTypesInUse.map(r => (
-                      <div key={r.id} className="graph-legend-row">
+                      <div key={r.id} className="graph-legend-row" title={r.isBidirectional ? 'Two-way: reads the same from either note' : 'One-way: points from the note it starts at'}>
                         <svg width="28" height="10" aria-hidden="true" style={{ flexShrink: 0, color: r.color || 'var(--text-2)' }}>
-                          <line x1="1" y1="5" x2="21" y2="5" stroke="currentColor" strokeWidth="2" />
-                          <path d="M20 1.5L27 5L20 8.5z" fill="currentColor" />
+                          {r.isBidirectional
+                            ? <line x1="1" y1="5" x2="27" y2="5" stroke="currentColor" strokeWidth="2" />
+                            : <>
+                                <line x1="1" y1="5" x2="21" y2="5" stroke="currentColor" strokeWidth="2" />
+                                <path d="M20 1.5L27 5L20 8.5z" fill="currentColor" />
+                              </>}
                         </svg>
-                        <span>{r.name}</span>
+                        <span>{r.name}{r.isBidirectional ? ' (both ways)' : ''}</span>
                       </div>
                     ))}
                   </div>
