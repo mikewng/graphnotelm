@@ -22,6 +22,7 @@ namespace graphnotelm.Core.Services
         private readonly IImageRepository _imageRepository;
         private readonly IFlashcardRepository _flashcardRepository;
         private readonly IReviewLogRepository _reviewLogRepository;
+        private readonly IGraphLayoutRepository _graphLayoutRepository;
         private readonly TimeProvider _time;
 
         public NoteGraphService(
@@ -35,6 +36,7 @@ namespace graphnotelm.Core.Services
             IImageRepository imageRepository,
             IFlashcardRepository flashcardRepository,
             IReviewLogRepository reviewLogRepository,
+            IGraphLayoutRepository graphLayoutRepository,
             TimeProvider time
             )
         {
@@ -48,6 +50,7 @@ namespace graphnotelm.Core.Services
             _imageRepository = imageRepository;
             _flashcardRepository = flashcardRepository;
             _reviewLogRepository = reviewLogRepository;
+            _graphLayoutRepository = graphLayoutRepository;
             _time = time;
         }
 
@@ -224,6 +227,12 @@ namespace graphnotelm.Core.Services
             {
                 await _flashcardRepository.DeleteByGraphAsync(noteGraphId, ct);
                 await _reviewLogRepository.DeleteByGraphAsync(noteGraphId, ct);
+            }
+            catch { }
+
+            try
+            {
+                await _graphLayoutRepository.DeleteByGraphAsync(noteGraphId, ct);
             }
             catch { }
 

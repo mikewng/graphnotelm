@@ -4,6 +4,11 @@ import GraphViewContextMenu from './GraphViewToolBar'
 import { edgeKey } from '../utils/studyPath'
 import { displayConfidence } from '../utils/review'
 import { computeStressSeed, settleUntangledInFrames, forceComponentCenter, componentRadius, packCircles } from '../utils/graphLayout'
+import {
+  forgetView, layoutKey, layoutsFromResponse, loadView, placeNewNodes, positionsToSave, saveView,
+  transformFromView, viewFromTransform,
+} from '../utils/graphPersist'
+import { layoutApi } from '../api'
 
 const NODE_R = 8
 const NODE_R_MAX = 26
@@ -23,6 +28,8 @@ const LABEL_GAP = 5            // graph px between a node and its label
 const CONFIDENCE_MIN_R = 11    // smaller nodes are too small to show their confidence number
 const MAX_EDGE_LABELS = 8      // hovering a busier note names its relationships in the info card instead
 const LEGEND_OPEN_KEY = 'graphnotelm:graphLegendOpen'
+// Shift+arrow on a focused note moves it this way (times the step).
+const NUDGE = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
 const DENSE_EDGE_COUNT = 250   // above this, edges rest fainter so the graph doesn't turn to mush
 
 // A halo ring behind a node: the selection ring, or the keyboard focus ring.
@@ -83,6 +90,7 @@ export function StudyPathIcon() {
 // tagDefs: {[tagId]: {name, color}}
 // relDefs: {[relId]: {name, color}}
 const GraphView = forwardRef(function GraphView({
+  graphId,
   nodes, tagDefs, relDefs = {}, selectedNodeId,
   onClose, onSelectNode, onSelectNodeSplit, showChat, onToggleChat,
   showStudyPath, onToggleStudyPath, studyHighlight = null,
@@ -128,6 +136,91 @@ const GraphView = forwardRef(function GraphView({
   useImperativeHandle(ref, () => ({
     seedPosition: (nodeId, x, y) => { nodePositionsRef.current[nodeId] = { x, y } },
   }))
+
+  // ── Saved arrangement ─────────────────────────────────────────────────────
+  // In the Natural layout the graph keeps the arrangement it settles into, and any note
+  // the user moves stays where it's put, across visits: positions are saved per graph,
+  // one arrangement for each spacing (natural, compact). The graph isn't drawn until
+  // they've loaded, so it opens as it was left instead of jumping.
+  const [layoutReady, setLayoutReady] = useState(false)
+  const [layoutEpoch, setLayoutEpoch] = useState(0)        // bumped by Re-arrange to lay out afresh
+  const [confirmRearrange, setConfirmRearrange] = useState(false)
+  const savedLayoutsRef = useRef(null)                     // { natural, compact: Map(id → {x, y}) }; null = can't save
+  const pendingSaveRef = useRef(new Map())                 // layout → Map(id → {x, y}) not yet sent
+  const saveTimerRef = useRef(null)
+  const forgetPositionsRef = useRef(false)                 // the next rebuild starts from scratch
+  const graphIdRef = useRef(graphId)
+  graphIdRef.current = graphId
+
+  useEffect(() => {
+    let cancelled = false
+    setLayoutReady(false)
+    if (!graphId) { savedLayoutsRef.current = null; setLayoutReady(true); return }
+    layoutApi.get(graphId)
+      .then(res => { if (!cancelled) savedLayoutsRef.current = layoutsFromResponse(res) })
+      // An older backend without layouts: arrange the graph as before and save nothing.
+      .catch(() => { if (!cancelled) savedLayoutsRef.current = null })
+      .finally(() => { if (!cancelled) setLayoutReady(true) })
+    return () => { cancelled = true }
+  }, [graphId])
+
+  // Sends queued positions. keepalive lets the request finish as the window closes.
+  function flushLayoutSave({ keepalive = false } = {}) {
+    clearTimeout(saveTimerRef.current)
+    const pending = pendingSaveRef.current
+    pendingSaveRef.current = new Map()
+    const id = graphIdRef.current
+    if (!id) return
+    for (const [key, positions] of pending) {
+      const list = positionsToSave(positions)
+      if (list.length) layoutApi.save(id, key, list, { keepalive }).catch(err => console.warn('Saving the graph layout failed:', err.message))
+    }
+  }
+
+  // Records where these nodes are now and saves the ones that moved, shortly after.
+  function queueLayoutSave(key, nodeList) {
+    const saved = savedLayoutsRef.current?.[key]
+    if (!saved) return
+    let pending = pendingSaveRef.current.get(key)
+    for (const d of nodeList) {
+      if (d.x == null || d.y == null) continue
+      const before = saved.get(d.id)
+      if (before && Math.abs(before.x - d.x) < 0.5 && Math.abs(before.y - d.y) < 0.5) continue
+      const p = { x: d.x, y: d.y }
+      saved.set(d.id, p)
+      if (!pending) pendingSaveRef.current.set(key, pending = new Map())
+      pending.set(d.id, p)
+    }
+    if (!pending) return
+    clearTimeout(saveTimerRef.current)
+    saveTimerRef.current = setTimeout(flushLayoutSave, 600)
+  }
+
+  useEffect(() => {
+    const onHide = () => flushLayoutSave({ keepalive: true })
+    window.addEventListener('pagehide', onHide)
+    return () => {
+      window.removeEventListener('pagehide', onHide)
+      flushLayoutSave()   // closing the graph view
+    }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Throws the saved arrangement away and lays the graph out afresh.
+  async function rearrange() {
+    setConfirmRearrange(false)
+    const key = layoutKey(compactMode)
+    savedLayoutsRef.current?.[key]?.clear()
+    pendingSaveRef.current.delete(key)
+    if (graphId) forgetView(graphId, key)
+    nodePositionsRef.current = {}
+    forgetPositionsRef.current = true
+    const svgEl = svgRef.current, zoom = zoomBehaviorRef.current
+    if (svgEl && zoom) d3.select(svgEl).interrupt().call(zoom.transform, d3.zoomIdentity)
+    // Clear the server's copy first, so it can't land after the new layout's save.
+    if (graphId && savedLayoutsRef.current)
+      await layoutApi.reset(graphId, key).catch(err => console.warn('Resetting the graph layout failed:', err.message))
+    setLayoutEpoch(e => e + 1)
+  }
 
   // ── Split view ────────────────────────────────────────────────────────────
   const [splitMode, setSplitMode] = useState(false)
@@ -229,13 +322,21 @@ const GraphView = forwardRef(function GraphView({
     const svgEl = svgRef.current
     if (!svgEl) return
 
+    if (!layoutReady) return
     const svg = d3.select(svgEl)
 
-    // Save current node positions and zoom/pan transform before clearing
-    svg.selectAll('.graph-node').each(function(d) {
+    // Save current node positions and zoom/pan transform before clearing (not after
+    // Re-arrange, which starts over)
+    if (forgetPositionsRef.current) forgetPositionsRef.current = false
+    else svg.selectAll('.graph-node').each(function(d) {
       if (d?.id && d.x != null) nodePositionsRef.current[d.id] = { x: d.x, y: d.y }
     })
     zoomTransformRef.current = d3.zoomTransform(svgEl)
+
+    // The Natural layout keeps a saved arrangement; the others are worked out each time.
+    const natural = layoutMode == null
+    const arrangement = layoutKey(compactMode)
+    const persisted = natural ? savedLayoutsRef.current?.[arrangement] : null
 
     svg.selectAll('*').remove()
 
@@ -254,9 +355,12 @@ const GraphView = forwardRef(function GraphView({
     )
     const visibleIds = new Set(visibleNodes.map(n => n.id))
 
+    // A note with a saved position is held there (_held); others start where they were
+    // this visit, if anywhere.
     const nodeData = visibleNodes.map(n => {
-      const saved = nodePositionsRef.current[n.id]
-      return { ...n, x: saved?.x, y: saved?.y }
+      const held = persisted?.get(n.id)
+      const saved = held ?? nodePositionsRef.current[n.id]
+      return { ...n, x: saved?.x, y: saved?.y, _held: !!held }
     })
     const linkData = visibleNodes.flatMap(n =>
       (n.relationships || [])
@@ -423,6 +527,9 @@ const GraphView = forwardRef(function GraphView({
           })
           seeded = true
         }
+      } else {
+        // Notes added since the arrangement was saved start beside what they link to.
+        placeNewNodes(nodeData, linkData, linkDistance)
       }
     }
 
@@ -461,6 +568,9 @@ const GraphView = forwardRef(function GraphView({
       const step = Math.pow(1.15, Math.round(Math.log(k) / Math.log(1.15))).toFixed(3)
       if (step !== svgEl.style.getPropertyValue('--gk')) svgEl.style.setProperty('--gk', step)
       declutterLabels()
+      // Remember where the Natural layout is being looked at, for the next visit.
+      if (natural && graphId)
+        saveView(graphId, arrangement, viewFromTransform(d3.zoomTransform(svgEl), svgEl.clientWidth, svgEl.clientHeight))
     }
 
     if (zoomTransformRef.current) {
@@ -507,6 +617,20 @@ const GraphView = forwardRef(function GraphView({
     if (layoutMode === 'radial' && selectedNodeId) {
       const center = nodeData.find(n => n.id === selectedNodeId)
       if (center) { center.fx = width / 2; center.fy = height / 2 }
+    }
+
+    // Saved notes stay exactly where they were; only new ones settle in around them.
+    // With nothing new, there's nothing to simulate.
+    const allHeld = natural && nodeData.length > 0 && nodeData.every(d => d._held)
+    if (natural) nodeData.forEach(d => { if (d._held) { d.fx = d.x; d.fy = d.y } })
+    if (allHeld) simulation.stop()
+
+    // Once the Natural layout has settled, hold every note where it is and save the
+    // arrangement, so nothing drifts and the next visit opens the same way.
+    function freezeAndSave() {
+      if (!natural) return
+      nodeData.forEach(d => { if (d.x != null) { d.fx = d.x; d.fy = d.y; d._held = true } })
+      queueLayoutSave(arrangement, nodeData)
     }
 
     // A fresh default layout is refined in the background after the first paint
@@ -710,7 +834,14 @@ const GraphView = forwardRef(function GraphView({
           .on('drag', (event, d) => { d.fx = event.x; d.fy = event.y })
           .on('end', (event, d) => {
             if (!event.active) simulation.alphaTarget(0)
-            d.fx = null; d.fy = null
+            if (natural) {
+              // A moved note stays where it's dropped.
+              d.fx = d.x = event.x; d.fy = d.y = event.y
+              drawPositions()
+              freezeAndSave()
+            } else {
+              d.fx = null; d.fy = null
+            }
             clearTimeout(declutterTimer)
             declutterTimer = setTimeout(declutterLabels, 400)
           })
@@ -761,6 +892,17 @@ const GraphView = forwardRef(function GraphView({
           event.preventDefault()
           const rect = event.currentTarget.getBoundingClientRect()
           setContextMenu({ x: rect.right, y: rect.top, nodeId: d.id })
+        } else if (natural && event.shiftKey && NUDGE[event.key]) {
+          // Shift+arrows move the focused note, the keyboard's way to drag; Alt for fine steps.
+          event.preventDefault()
+          event.stopPropagation()   // plain arrows pan the canvas
+          settleNow()
+          const [dx, dy] = NUDGE[event.key]
+          const step = event.altKey ? 5 : 25
+          d.fx = d.x = d.x + dx * step
+          d.fy = d.y = d.y + dy * step
+          drawPositions()
+          freezeAndSave()
         }
       })
 
@@ -920,6 +1062,7 @@ const GraphView = forwardRef(function GraphView({
     }
     simulation.on('tick', drawPositions)
     simulation.on('end', declutterLabels)
+    simulation.on('end.persist', freezeAndSave)
 
     // Zoom out (never in) and centre so the whole layout is in view.
     const fitTransform = () => {
@@ -978,13 +1121,22 @@ const GraphView = forwardRef(function GraphView({
                   d.y = shown[i][1] + (target[i][1] - shown[i][1]) * p
                 })
                 drawPositions()
-                if (p === 1) { glide.timer.stop(); glide = null; settleLabels() }
+                if (p === 1) { glide.timer.stop(); glide = null; settleLabels(); freezeAndSave() }
               }),
             }
           },
         }),
       }
     } else {
+      // Opening a saved arrangement: go back to the saved view of it, or fit it in.
+      if (natural && sameTransform(zoomTransformRef.current, d3.zoomIdentity) && nodeData.some(d => d.x != null)) {
+        const view = graphId ? loadView(graphId, arrangement) : null
+        const t = view ? transformFromView(view, svgEl.clientWidth, svgEl.clientHeight) : null
+        const target = t ? d3.zoomIdentity.translate(t.x, t.y).scale(t.k) : fitTransform()
+        svg.call(zoomBehavior.transform, target)
+        zoomTransformRef.current = target
+      }
+      if (allHeld) drawPositions()
       firstLabelsFrame = requestAnimationFrame(settleLabels)
     }
 
@@ -1017,7 +1169,7 @@ const GraphView = forwardRef(function GraphView({
       settleNow()
     }
   }, [structureKey, tagFilter, layoutMode,
-    layoutMode === 'radial' ? selectedNodeId : null, compactMode])
+    layoutMode === 'radial' ? selectedNodeId : null, compactMode, layoutReady, layoutEpoch])
 
   // Keep the graph centred when the canvas changes size (split view, its
   // divider, the window) by shifting the view rather than laying the graph out
@@ -1324,6 +1476,21 @@ const GraphView = forwardRef(function GraphView({
           <option value="radial">Layout: Around selected</option>
           <option value="tagClusters">Layout: Grouped by tag</option>
         </select>
+        {layoutMode == null && (confirmRearrange ? (
+          <span className="graph-rearrange-confirm" role="group" aria-label="Re-arrange the graph">
+            <span>Discard your arrangement and lay it out afresh?</span>
+            <button onClick={rearrange} autoFocus>Re-arrange</button>
+            <button className="btn-ghost" onClick={() => setConfirmRearrange(false)}>Keep</button>
+          </span>
+        ) : (
+          <button
+            className="btn-ghost"
+            onClick={() => setConfirmRearrange(true)}
+            title="Lay the graph out afresh. The Natural layout is saved as you arrange it: drag a note, or focus it and press Shift+arrow keys, and it stays put."
+          >
+            Re-arrange
+          </button>
+        ))}
         <div className="graph-ego-controls">
           <button
             className={egoView ? '' : 'btn-ghost'}
@@ -1374,7 +1541,7 @@ const GraphView = forwardRef(function GraphView({
             className="graph-svg"
             tabIndex={0}
             role="group"
-            aria-label={`Graph of ${nodes.length} note${nodes.length === 1 ? '' : 's'}. Tab through notes; Enter opens one. Arrow keys pan, plus and minus zoom, 0 fits everything.`}
+            aria-label={`Graph of ${nodes.length} note${nodes.length === 1 ? '' : 's'}. Tab through notes; Enter opens one; Shift and the arrow keys move the focused note. Arrow keys pan, plus and minus zoom, 0 fits everything.`}
           />
 
           {/* What the picture means: open by default, collapsible, remembered */}

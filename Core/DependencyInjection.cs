@@ -32,6 +32,7 @@ public static class DependencyInjection
         services.AddSingleton(TimeProvider.System);
 
         services.AddScoped<IFlashcardService, FlashcardService>();
+        services.AddScoped<IGraphLayoutService, GraphLayoutService>();
         services.AddScoped<IReviewService, ReviewService>();
 
         services.AddScoped<IGraphAnalysisService, GraphAnalysisService>();

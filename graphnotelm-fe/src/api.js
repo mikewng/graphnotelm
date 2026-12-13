@@ -308,3 +308,18 @@ export const relationshipApi = {
   delete: (graphId, relationId) =>
     request(`/NoteGraph/id/${graphId}/relationships/delete/${relationId}`, { method: 'DELETE' }),
 }
+
+// Saved note positions for the graph view, one arrangement per spacing ('natural' | 'compact').
+// get → { layouts: { natural: [{ nodeId, x, y }], compact: [...] } }
+export const layoutApi = {
+  get: graphId => request(`/NoteGraph/id/${graphId}/layout`),
+  // Upserts just these notes; keepalive lets a save started as the window closes finish.
+  save: (graphId, layout, positions, { keepalive = false } = {}) =>
+    request(`/NoteGraph/id/${graphId}/layout`, {
+      method: 'PUT',
+      body: JSON.stringify({ layout, positions }),
+      ...(keepalive && { keepalive: true }),
+    }),
+  reset: (graphId, layout) =>
+    request(`/NoteGraph/id/${graphId}/layout/${layout}`, { method: 'DELETE' }),
+}

@@ -32,6 +32,7 @@ namespace graphnotelm.Infrastructure
                 services.AddSingleton<IImageRepository, LocalImageRepository>();
                 services.AddSingleton<IFlashcardRepository, SQLiteFlashcardRepository>();
                 services.AddSingleton<IReviewLogRepository, SQLiteReviewLogRepository>();
+                services.AddSingleton<IGraphLayoutRepository, SQLiteGraphLayoutRepository>();
             }
             else
             {

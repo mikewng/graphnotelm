@@ -302,6 +302,18 @@ namespace graphnotelm.Core.Models.DTOs
         public List<FlashcardResult> Cards { get; set; } = new();
     }
 
+    public class GetGraphLayoutResponse
+    {
+        // Saved positions by layout name ("natural", "compact").
+        public Dictionary<string, List<NodePosition>> Layouts { get; set; } = new();
+    }
+
+    public class SaveGraphLayoutResponse
+    {
+        public string Layout { get; set; } = string.Empty;
+        public int Saved { get; set; }
+    }
+
     public class GetGraphFlashcardsResponse
     {
         // Every note in the graph, including those without cards, ordered by title.

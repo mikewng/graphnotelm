@@ -1013,6 +1013,7 @@ export default function NoteGraphPage() {
       {showGraph && (
         <GraphView
           ref={graphViewRef}
+          graphId={id}
           nodes={nodesList}
           tagDefs={graph.tags || {}}
           relDefs={graph.relationships || {}}

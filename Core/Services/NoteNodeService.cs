@@ -19,9 +19,10 @@ namespace graphnotelm.Core.Services
         private readonly IImageRepository _imageRepository;
         private readonly IFlashcardRepository _flashcardRepository;
         private readonly IReviewLogRepository _reviewLogRepository;
+        private readonly IGraphLayoutRepository _graphLayoutRepository;
         private readonly TimeProvider _time;
 
-        public NoteNodeService(IUnitOfWork unitOfWork, INoteGraphAccessService noteGraphAccessService, INoteGraphRepository noteGraphRepository, INoteNodeRepository noteNodeRepository, ILLMAnalysisService llmAnalysisService, IImageRepository imageRepository, IFlashcardRepository flashcardRepository, IReviewLogRepository reviewLogRepository, TimeProvider time)
+        public NoteNodeService(IUnitOfWork unitOfWork, INoteGraphAccessService noteGraphAccessService, INoteGraphRepository noteGraphRepository, INoteNodeRepository noteNodeRepository, ILLMAnalysisService llmAnalysisService, IImageRepository imageRepository, IFlashcardRepository flashcardRepository, IReviewLogRepository reviewLogRepository, IGraphLayoutRepository graphLayoutRepository, TimeProvider time)
         {
             _unitOfWork = unitOfWork;
             _noteGraphAccessService = noteGraphAccessService;
@@ -31,6 +32,7 @@ namespace graphnotelm.Core.Services
             _imageRepository = imageRepository;
             _flashcardRepository = flashcardRepository;
             _reviewLogRepository = reviewLogRepository;
+            _graphLayoutRepository = graphLayoutRepository;
             _time = time;
         }
 
@@ -189,6 +191,13 @@ namespace graphnotelm.Core.Services
             {
                 await _flashcardRepository.DeleteByNodeAsync(noteGraphId, noteNodeId, ct);
                 await _reviewLogRepository.DeleteByNodeAsync(noteGraphId, noteNodeId, ct);
+            }
+            catch { }
+
+            // Its saved graph position, likewise.
+            try
+            {
+                await _graphLayoutRepository.DeleteByNodeAsync(noteGraphId, noteNodeId, ct);
             }
             catch { }
 

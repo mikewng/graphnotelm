@@ -158,6 +158,14 @@ namespace graphnotelm.Core.Models.DTOs
         public List<Guid> NodeIds { get; set; } = new();
     }
 
+    public class SaveGraphLayoutRequest
+    {
+        // "natural" or "compact": the graph view keeps one arrangement for each spacing.
+        [Required]
+        public string Layout { get; set; } = string.Empty;
+        public List<NodePosition> Positions { get; set; } = new();
+    }
+
     public class AddNodeRelationshipRequest
     {
         [Required]

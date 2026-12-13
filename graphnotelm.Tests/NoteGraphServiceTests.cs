@@ -26,6 +26,7 @@ namespace graphnotelm.Tests
         private readonly Mock<IImageRepository> _imageRepoMock = new();
         private readonly Mock<IFlashcardRepository> _flashcardRepoMock = new();
         private readonly Mock<IReviewLogRepository> _reviewLogRepoMock = new();
+        private readonly Mock<IGraphLayoutRepository> _layoutRepoMock = new();
         private readonly FixedTimeProvider _time = new();
 
         private readonly NoteGraphService _service;
@@ -45,6 +46,7 @@ namespace graphnotelm.Tests
                 _imageRepoMock.Object,
                 _flashcardRepoMock.Object,
                 _reviewLogRepoMock.Object,
+                _layoutRepoMock.Object,
                 _time);
             _flashcardRepoMock.Setup(r => r.GetByGraphAsync(_graphId, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new List<Flashcard>());
@@ -337,6 +339,7 @@ namespace graphnotelm.Tests
             _metadataRepoMock.Verify(r => r.DeleteAsync(_graphId, It.IsAny<CancellationToken>()), Times.Once);
             _imageRepoMock.Verify(r => r.DeleteByGraphAsync(_graphId, It.IsAny<CancellationToken>()), Times.Once);
             _flashcardRepoMock.Verify(r => r.DeleteByGraphAsync(_graphId, It.IsAny<CancellationToken>()), Times.Once);
+            _layoutRepoMock.Verify(r => r.DeleteByGraphAsync(_graphId, It.IsAny<CancellationToken>()), Times.Once);
             _reviewLogRepoMock.Verify(r => r.DeleteByGraphAsync(_graphId, It.IsAny<CancellationToken>()), Times.Once);
         }
 
