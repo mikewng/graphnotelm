@@ -32,16 +32,30 @@ namespace graphnotelm.Core.Services
 
         private DateTime Now => _time.GetUtcNow().UtcDateTime;
 
+        private static bool IsDue(MemoryState? memory, DateTime now) => memory is not null && memory.DueAt <= now;
+
+        // A note joins the queue on its own once it has cards; until then it's reviewed on demand.
+        private static bool IsNewWithCards(MemoryState? memory, bool hasCards) => memory is null && hasCards;
+
+        // The queue's counts, from each note's memory state and whether it has cards.
         public async Task<Result<ReviewSummaryResponse>> GetSummary(Guid noteGraphId, ReviewQueueRequest request, CancellationToken ct)
         {
-            var queueResult = await GetQueue(noteGraphId, request, ct);
-            if (!queueResult.Success)
-                return Result<ReviewSummaryResponse>.Fail(queueResult.Error!);
+            var metadataResult = await _noteGraphAccessService.GetAuthorizedMetadataAsync(noteGraphId, ct);
+            if (!metadataResult.Success)
+                return Result<ReviewSummaryResponse>.Fail(metadataResult.Error!);
+            var graphDataResult = await _noteGraphAccessService.GetAuthorizedGraphDataAsync(noteGraphId, ct);
+            if (!graphDataResult.Success)
+                return Result<ReviewSummaryResponse>.Fail(graphDataResult.Error!);
+
+            var now = Now;
+            var memories = await _noteNodeRepository.GetMemoryStatesAsync(noteGraphId, ct);
+            var withCards = await _flashcardRepository.GetNodeIdsWithCardsAsync(noteGraphId, ct);
+            var newLimit = Math.Clamp(request.NewLimit, 0, FlashcardLimits.MaxNewPerSession);
 
             return Result<ReviewSummaryResponse>.Ok(new ReviewSummaryResponse
             {
-                DueCount = queueResult.Value!.DueCount,
-                NewCount = queueResult.Value.NewCount
+                DueCount = memories.Values.Count(m => IsDue(m, now)),
+                NewCount = Math.Min(newLimit, memories.Count(m => IsNewWithCards(m.Value, withCards.Contains(m.Key))))
             });
         }
 
@@ -59,15 +73,14 @@ namespace graphnotelm.Core.Services
                 .ToDictionary(g => g.Key, g => g.Select(c => c.ToFlashcardResult()).ToList());
 
             var due = nodes
-                .Where(n => n.Metadata.Memory is { } memory && memory.DueAt <= now)
+                .Where(n => IsDue(n.Metadata.Memory, now))
                 .OrderBy(n => n.Metadata.Memory!.DueAt)
                 .ToList();
 
-            // A note joins the queue on its own once it has cards; until then it's reviewed on demand.
             // Lower self-ratings come first, so notes the user already rates highly are introduced later.
             var newLimit = Math.Clamp(request.NewLimit, 0, FlashcardLimits.MaxNewPerSession);
             var fresh = nodes
-                .Where(n => n.Metadata.Memory is null && cardsByNode.ContainsKey(n.Id))
+                .Where(n => IsNewWithCards(n.Metadata.Memory, cardsByNode.ContainsKey(n.Id)))
                 .OrderBy(n => n.Metadata.UserConfidenceRate)
                 .ThenBy(n => n.Title, StringComparer.OrdinalIgnoreCase)
                 .Take(newLimit)

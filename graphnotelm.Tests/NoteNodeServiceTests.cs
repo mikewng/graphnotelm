@@ -462,20 +462,18 @@ namespace graphnotelm.Tests
         // ---------- Pinning ----------
 
         [Fact]
-        public async Task GetPinnedNodes_ReturnsOnlyPinned()
+        public async Task GetPinnedNodes_ReturnsThePinnedTitles()
         {
             AuthorizeMetadata();
-            var pinned = TestData.NewNode("Pinned");
-            pinned.Metadata.IsPinned = true;
-            var unpinned = TestData.NewNode("Unpinned");
-            _nodeRepoMock.Setup(r => r.GetAllByGraphIdAsync(_graphId, It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new List<NoteNode> { pinned, unpinned });
+            var pinned = new NodeTitle(Guid.NewGuid(), "Pinned");
+            _nodeRepoMock.Setup(r => r.GetPinnedTitlesAsync(_graphId, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new List<NodeTitle> { pinned });
 
             var result = await _service.GetPinnedNodes(_graphId, CancellationToken.None);
 
             Assert.True(result.Success);
             var only = Assert.Single(result.Value!.Nodes);
-            Assert.Equal(pinned.Id, only.Id);
+            Assert.Equal((pinned.Id, "Pinned"), (only.Id, only.Title));
         }
 
         [Fact]

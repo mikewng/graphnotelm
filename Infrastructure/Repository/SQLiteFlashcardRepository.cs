@@ -105,6 +105,19 @@ namespace graphnotelm.Infrastructure.Repository
                 cmd.Parameters.AddWithValue("$cardId", cardId.ToString());
             }, ct)).FirstOrDefault();
 
+        public async Task<HashSet<Guid>> GetNodeIdsWithCardsAsync(Guid noteGraphId, CancellationToken ct = default)
+        {
+            await using var conn = await OpenConnectionAsync(ct);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT DISTINCT NodeId FROM Flashcards WHERE GraphId = $graphId";
+            cmd.Parameters.AddWithValue("$graphId", noteGraphId.ToString());
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            var nodeIds = new HashSet<Guid>();
+            while (await reader.ReadAsync(ct))
+                nodeIds.Add(Guid.Parse(reader.GetString(0)));
+            return nodeIds;
+        }
+
         private static void BindCard(SqliteCommand cmd, Flashcard card)
         {
             cmd.Parameters.AddWithValue("$cardId", card.Id.ToString());

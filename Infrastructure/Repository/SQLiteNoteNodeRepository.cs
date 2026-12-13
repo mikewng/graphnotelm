@@ -47,6 +47,11 @@ namespace graphnotelm.Infrastructure.Repository
             // in place without rebuilding the table. Existing rows become NULL (unfiled).
             if (columns.Count > 0 && !columns.Contains("FolderId"))
                 AddFolderIdColumn(conn);
+
+            // Holds only pinned rows, so listing them never reads the graph's other notes.
+            using var indexCmd = conn.CreateCommand();
+            indexCmd.CommandText = "CREATE INDEX IF NOT EXISTS IX_NoteNodes_Pinned ON NoteNodes (GraphId, NodeId) WHERE IsPinned = 1;";
+            indexCmd.ExecuteNonQuery();
         }
 
         private static void CreateSchema(SqliteConnection conn)
@@ -240,6 +245,35 @@ namespace graphnotelm.Infrastructure.Repository
                     ReadFolderId(reader, 3),
                     reader.GetString(4)));
             return nodes;
+        }
+
+        public async Task<List<NodeTitle>> GetPinnedTitlesAsync(Guid noteGraphId, CancellationToken ct = default)
+        {
+            await using var conn = await OpenConnectionAsync(ct);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT NodeId, Title FROM NoteNodes WHERE GraphId = $graphId AND IsPinned = 1 ORDER BY NodeId";
+            cmd.Parameters.AddWithValue("$graphId", noteGraphId.ToString());
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            var titles = new List<NodeTitle>();
+            while (await reader.ReadAsync(ct))
+                titles.Add(new NodeTitle(Guid.Parse(reader.GetString(0)), reader.GetString(1)));
+            return titles;
+        }
+
+        // SQLite extracts Memory from the blob, so the rest of the blob is never deserialized.
+        public async Task<Dictionary<Guid, MemoryState?>> GetMemoryStatesAsync(Guid noteGraphId, CancellationToken ct = default)
+        {
+            await using var conn = await OpenConnectionAsync(ct);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT NodeId, json_extract(Metadata, '$.Memory') FROM NoteNodes WHERE GraphId = $graphId";
+            cmd.Parameters.AddWithValue("$graphId", noteGraphId.ToString());
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            var states = new Dictionary<Guid, MemoryState?>();
+            while (await reader.ReadAsync(ct))
+                states[Guid.Parse(reader.GetString(0))] = reader.IsDBNull(1)
+                    ? null
+                    : JsonSerializer.Deserialize<MemoryState>(reader.GetString(1), _jsonOptions);
+            return states;
         }
 
         public async Task<bool> ExistsAsync(Guid noteGraphId, Guid noteNodeId, CancellationToken ct = default)

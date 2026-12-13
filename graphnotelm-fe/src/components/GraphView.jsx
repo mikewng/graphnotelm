@@ -55,6 +55,20 @@ function confidenceText(d) {
 // Label widths, measured once per distinct text with a canvas (no layout reflow).
 const labelWidthCache = new Map()
 let measureCtx = null
+// Starting positions for a graph too large for the stress seed: each connected component as
+// its own phyllotaxis spiral around 0,0 (the caller moves each onto its packed centre).
+function spiralSeed(nodes, componentOf, spacing) {
+  const golden = 2.399963229728653
+  const indexIn = new Map()
+  return nodes.map(n => {
+    const c = componentOf(n)
+    const i = indexIn.get(c) ?? 0
+    indexIn.set(c, i + 1)
+    const r = spacing * 0.5 * Math.sqrt(i + 1)
+    return { x: Math.cos(i * golden) * r, y: Math.sin(i * golden) * r }
+  })
+}
+
 function measureLabel(text) {
   let w = labelWidthCache.get(text)
   if (w != null) return w
@@ -480,6 +494,7 @@ const GraphView = forwardRef(function GraphView({
     const componentCenters = {}
     const componentOf = {}
     let seeded = false
+    let roughSeed = false
     if (layoutMode == null) {
       const adj = {}
       nodeData.forEach(n => { adj[n.id] = [] })
@@ -511,7 +526,11 @@ const GraphView = forwardRef(function GraphView({
       // Fresh open (no remembered positions yet): seed from graph distances so
       // the layout starts untangled with as few edge crossings as possible.
       if (!nodeData.some(n => n.x != null)) {
-        const seed = computeStressSeed(nodeData, linkData, linkDistance)
+        // Past the stress seed's size limit, start each cluster as a spiral: rougher, so the
+        // settle starts hotter, but it still settles offline instead of on screen tick by tick.
+        const stress = computeStressSeed(nodeData, linkData, linkDistance)
+        roughSeed = !stress
+        const seed = stress ?? spiralSeed(nodeData, n => componentOf[n.id], linkDistance)
         if (seed) {
           // Translate each component's seeded cloud onto its packed center
           const sums = {}
@@ -533,30 +552,42 @@ const GraphView = forwardRef(function GraphView({
       }
     }
 
+    // One arrowhead per state (resting, lit, dimmed), picked in CSS: links fade with
+    // stroke-opacity, which a marker doesn't follow, and an element opacity per link would
+    // make Chromium paint each of thousands of links into its own layer.
     const defs = svg.append('defs')
-    defs.append('marker')
-      .attr('id', 'arrow')
-      .attr('viewBox', '0 -4 8 8')
-      .attr('refX', 7)
-      .attr('refY', 0)
-      .attr('markerWidth', 6)
-      .attr('markerHeight', 6)
-      .attr('orient', 'auto')
-      .append('path')
-      .attr('d', 'M0,-3L7,0L0,3')
-      .attr('fill', 'currentColor')
+    for (const state of ['rest', 'lit', 'dim']) {
+      defs.append('marker')
+        .attr('id', `arrow-${state}`)
+        .attr('class', `graph-arrow graph-arrow--${state}`)
+        .attr('viewBox', '0 -4 8 8')
+        .attr('refX', 7)
+        .attr('refY', 0)
+        .attr('markerWidth', 6)
+        .attr('markerHeight', 6)
+        .attr('orient', 'auto')
+        .append('path')
+        .attr('d', 'M0,-3L7,0L0,3')
+    }
 
     svg.classed('is-dense', linkData.length > DENSE_EDGE_COUNT)
 
-    const g = svg.append('g')
+    const g = svg.append('g').attr('class', 'graph-viewport')
     // Zooming only moves the layer, as before, so a gesture costs nothing extra.
     // Once it pauses, labels are resized to a readable on-screen size (--gk) and
     // the ones that would overlap are hidden. Resizing every frame instead would
     // re-lay-out every label on every frame.
     let declutterTimer = 0
     let firstLabelsFrame = 0
-    const zoomBehavior = d3.zoom().scaleExtent([0.2, 4]).on('zoom', e => {
-      g.attr('transform', e.transform)
+    // Pan and zoom move the whole graph as one CSS transform; .is-moving turns off hit-testing
+    // for the gesture's duration.
+    const zoomBehavior = d3.zoom().scaleExtent([0.2, 4]).on('start', () => {
+      svgEl.classList.add('is-moving')
+    }).on('end', () => {
+      svgEl.classList.remove('is-moving')
+    }).on('zoom', e => {
+      const t = e.transform
+      g.style('transform', `translate(${t.x}px, ${t.y}px) scale(${t.k})`)
       clearTimeout(declutterTimer)
       declutterTimer = setTimeout(settleLabels, 250)   // once zooming has actually stopped
     })
@@ -584,7 +615,7 @@ const GraphView = forwardRef(function GraphView({
 
     const simulation = d3.forceSimulation(nodeData)
       .alphaMin(0.01)
-      .alpha(hasPositions ? 0.3 : 1)
+      .alpha(hasPositions && !roughSeed ? 0.3 : 1)
       .force('link', d3.forceLink(linkData).id(d => d.id).distance(linkDistance)
         .strength(layoutMode == null ? DEFAULT_LINK_STRENGTH : 0.3))
       .force('charge', d3.forceManyBody().strength(layoutMode == null
@@ -663,13 +694,22 @@ const GraphView = forwardRef(function GraphView({
       .selectAll('path')
       .data(linkData)
       .join('path')
-      .attr('class', 'graph-link')
+      .attr('class', d => relDefs[d.relationshipId]?.isBidirectional ? 'graph-link two-way' : 'graph-link')
       .attr('stroke', d => relDefs[d.relationshipId]?.color || text2)
       .style('color', d => relDefs[d.relationshipId]?.color || text2)
-      // Two-way relationships read the same from either end, so they get no arrowhead.
-      .attr('marker-end', d => relDefs[d.relationshipId]?.isBidirectional ? null : 'url(#arrow)')
+      // Arrowheads come from CSS (see .graph-link); two-way links get none.
       .style('pointer-events', 'none')
       .style('stroke-width', '2px')
+
+    // The drawn path for each link, so hovering one touches only it, not every link.
+    const linkElOf = new Map()
+    link.each(function (l) { linkElOf.set(l, this) })
+    let hotLink = null
+    const setHotLink = el => {
+      hotLink?.classList.remove('highlighted')
+      el?.classList.add('highlighted')
+      hotLink = el
+    }
 
     const linkHit = g.append('g')
       .selectAll('path')
@@ -681,7 +721,7 @@ const GraphView = forwardRef(function GraphView({
       .style('pointer-events', 'stroke')
       .style('cursor', 'pointer')
       .on('mouseover', (event, d) => {
-        link.classed('highlighted', l => l === d)
+        setHotLink(linkElOf.get(d))
         const rel = relDefs[d.relationshipId]
         if (rel?.name) {
           // Spell the link out as a sentence, so its direction is clear without reading arrowheads.
@@ -698,7 +738,7 @@ const GraphView = forwardRef(function GraphView({
         tooltip.style('left', (event.offsetX + 12) + 'px').style('top', (event.offsetY - 8) + 'px')
       })
       .on('mouseout', () => {
-        link.classed('highlighted', false)
+        setHotLink(null)
         tooltip.style('opacity', '0')
       })
       .on('contextmenu', (event, d) => {

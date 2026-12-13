@@ -74,6 +74,24 @@ describe('settleUntangled', () => {
     const alpha = simulation.alpha()
     return new Promise(resolve => setTimeout(() => { expect(simulation.alpha()).toBe(alpha); resolve() }, 50))
   })
+
+  it('settles a graph too large to untangle all the way to rest, without scoring it', () => {
+    // A chain of 600 notes: past the untangle limit, so only the force settle applies.
+    const ids = Array.from({ length: 600 }, (_, i) => `n${i}`)
+    const links = ids.slice(1).map((id, i) => link(ids[i], id))
+    const nodes = ids.map((id, i) => at(id, Math.cos(i) * 10 * Math.sqrt(i), Math.sin(i) * 10 * Math.sqrt(i)))
+    const simulation = d3.forceSimulation(nodes).alphaMin(0.01).alpha(1)
+      .force('link', d3.forceLink(links).id(d => d.id).distance(60))
+      .force('charge', d3.forceManyBody().strength(-30))
+
+    const started = performance.now()
+    const result = settleUntangled(simulation, nodes, links)
+
+    expect(result).toBeNull()
+    expect(simulation.alpha()).toBeLessThan(simulation.alphaMin())
+    expect(nodes.every(d => Number.isFinite(d.x) && Number.isFinite(d.y))).toBe(true)
+    expect(performance.now() - started).toBeLessThan(5000)
+  })
 })
 
 describe('settleUntangledInFrames', () => {
