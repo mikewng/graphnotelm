@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, useMemo, memo } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, useMemo, memo } from 'react'
 import { useEditor, useEditorState, EditorContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Placeholder from '@tiptap/extension-placeholder'
@@ -17,10 +17,10 @@ import { useNodePreview, NodePreviewCard } from './NodePreview'
 import { formatDue } from '../utils/review'
 import NodeFlashcards from './NodeFlashcards'
 import NoteConnections from './NoteConnections'
+import SidePanel from './SidePanel'
 import './NoteEditor.css'
 import { linkSummary, splitLinks } from '../utils/links'
 
-const CONNECTIONS_OPEN_KEY = 'graphnotelm:connectionsOpen'
 const PAPER_KEY = 'graphnotelm:paperStyle'   // 'dark' | 'light'
 const WIDTH_KEY = 'graphnotelm:pageWidth'    // 'page' | 'wide'
 
@@ -161,6 +161,9 @@ const NodeEditor = memo(function NodeEditor({
   onRemoveConnection,
   onRemoveIncoming,
   onCreateRelType,
+  // Which tab of the note panel is open ('links' | 'cards'), or null when it's closed.
+  notePanel = null,
+  onNotePanelChange,
   onNavigate,
   onCreateNode,
   onError,
@@ -352,18 +355,61 @@ const NodeEditor = memo(function NodeEditor({
     }
   }, [moreOpen])
 
-  // Linked notes section — open unless you've closed it; the choice carries across notes and sessions
-  const [connectionsOpen, setConnectionsOpen] = useState(() => localStorage.getItem(CONNECTIONS_OPEN_KEY) !== 'false')
-  function toggleConnections() {
-    const next = !connectionsOpen
-    setConnectionsOpen(next)
-    localStorage.setItem(CONNECTIONS_OPEN_KEY, String(next))
+  // The note panel: links and flashcards beside the note, one tab at a time. Its buttons sit in
+  // the tag row; pressing the button of the tab that's showing closes the panel.
+  const panelId = useId()
+  const buttonRefs = { links: useRef(null), cards: useRef(null) }
+  const tabRefs = { links: useRef(null), cards: useRef(null) }
+  const focusTabOnOpen = useRef(false)
+  const [cardCount, setCardCount] = useState(null)
+
+  // The panel is fixed to the window's right edge. Where the editor runs under it, pad the
+  // editor so the panel sits beside the note; in a narrow editor (the graph's split view),
+  // padding would leave no room to write, so the panel overlays the note instead.
+  const docRef = useRef(null)
+  const [panelWidth, setPanelWidth] = useState(420)
+  const [panelReserve, setPanelReserve] = useState(0)
+  useLayoutEffect(() => {
+    if (!notePanel) { setPanelReserve(0); return }
+    function measure() {
+      const box = docRef.current?.getBoundingClientRect()
+      if (!box) return
+      const overlap = Math.max(0, box.right - (window.innerWidth - panelWidth))
+      setPanelReserve(box.width - overlap >= 560 ? overlap : 0)
+    }
+    measure()
+    window.addEventListener('resize', measure)
+    return () => window.removeEventListener('resize', measure)
+    // selectedNodeId: the page (and so docRef) only exists once a note is open.
+  }, [notePanel, panelWidth, selectedNodeId])
+  function togglePanel(tab) {
+    const next = notePanel === tab ? null : tab
+    focusTabOnOpen.current = next !== null && notePanel === null
+    onNotePanelChange?.(next)
   }
-  const connectionsRef = useRef(null)
-  // The summary under the title opens the section and scrolls to it.
-  function jumpToConnections() {
-    if (!connectionsOpen) { setConnectionsOpen(true); localStorage.setItem(CONNECTIONS_OPEN_KEY, 'true') }
-    requestAnimationFrame(() => connectionsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+  function closePanel() {
+    const opener = buttonRefs[notePanel]?.current
+    onNotePanelChange?.(null)
+    opener?.focus()
+  }
+  // Opened from a button: move focus into the panel, to its tab.
+  useEffect(() => {
+    if (notePanel && focusTabOnOpen.current) tabRefs[notePanel].current?.focus()
+    focusTabOnOpen.current = false
+  }, [notePanel]) // eslint-disable-line react-hooks/exhaustive-deps
+  function onTabKeyDown(e) {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+    e.preventDefault()
+    const next = notePanel === 'links' ? 'cards' : 'links'
+    onNotePanelChange?.(next)
+    tabRefs[next].current?.focus()
+  }
+  // Escape closes the panel, except where a field uses Escape itself (to clear or cancel).
+  function onPanelKeyDown(e) {
+    if (e.key !== 'Escape' || e.defaultPrevented) return
+    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return
+    e.preventDefault()
+    closePanel()
   }
 
   // 'out' adds this note → another; 'in' adds another note → this one
@@ -472,7 +518,7 @@ const NodeEditor = memo(function NodeEditor({
       : 'No confidence yet. Rate it in Note details, or review the note.'
 
   return (
-    <div className="doc" key={selectedNodeId}>
+    <div className="doc" key={selectedNodeId} ref={docRef} style={panelReserve ? { paddingRight: panelReserve } : undefined}>
 
       <div className="doc-topbar">
         <div className="doc-titlebar">
@@ -659,15 +705,34 @@ const NodeEditor = memo(function NodeEditor({
                     />
                   </div>
                 )}
-            <button
-              type="button"
-              className="doc-links-summary"
-              onClick={jumpToConnections}
-              title="Show linked notes"
-            >
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="6" cy="12" r="2.5" /><circle cx="18" cy="6" r="2.5" /><circle cx="18" cy="18" r="2.5" /><path d="M8.3 11l7.4-3.8M8.3 13l7.4 3.8" /></svg>
-              {linkSummary(splitLinks(outgoing, incoming, graph.relationships))}
-            </button>
+            <div className="doc-panel-buttons">
+              <button
+                ref={buttonRefs.links}
+                type="button"
+                className={`doc-links-summary${notePanel === 'links' ? ' is-active' : ''}`}
+                onClick={() => togglePanel('links')}
+                aria-expanded={notePanel === 'links'}
+                aria-controls={panelId}
+                aria-label={`Linked notes: ${linkSummary(splitLinks(outgoing, incoming, graph.relationships))}`}
+                title={notePanel === 'links' ? 'Hide linked notes' : 'Show linked notes'}
+              >
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="6" cy="12" r="2.5" /><circle cx="18" cy="6" r="2.5" /><circle cx="18" cy="18" r="2.5" /><path d="M8.3 11l7.4-3.8M8.3 13l7.4 3.8" /></svg>
+                {linkSummary(splitLinks(outgoing, incoming, graph.relationships))}
+              </button>
+              <button
+                ref={buttonRefs.cards}
+                type="button"
+                className={`doc-links-summary${notePanel === 'cards' ? ' is-active' : ''}`}
+                onClick={() => togglePanel('cards')}
+                aria-expanded={notePanel === 'cards'}
+                aria-controls={panelId}
+                aria-label={isDraft ? 'Flashcards' : `Flashcards: ${cardCount ?? 'loading'}`}
+                title={notePanel === 'cards' ? 'Hide flashcards' : 'Show flashcards'}
+              >
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="6" width="14" height="13" rx="2" /><path d="M7 3h12a2 2 0 012 2v11" /></svg>
+                {isDraft || cardCount == null ? 'Flashcards' : `${cardCount} card${cardCount === 1 ? '' : 's'}`}
+              </button>
+            </div>
           </div>
 
           <div ref={editorContentRef} className="doc-body">
@@ -678,43 +743,75 @@ const NodeEditor = memo(function NodeEditor({
 
         <NoteSelectionMenu editor={editor} onInsertNodeRef={handleInsertNodeRef} />
 
-        <NoteConnections
-          ref={connectionsRef}
-          graph={graph}
-          selectedNodeId={selectedNodeId}
-          nodeTitle={nodeTitle}
-          isDraft={isDraft}
-          outgoing={outgoing}
-          incoming={incoming}
-          nodesList={nodesList}
-          relTypesList={relTypesList}
-          connTarget={connTarget} setConnTarget={setConnTarget}
-          connRelType={connRelType} setConnRelType={setConnRelType}
-          connInverseTarget={connInverseTarget} setConnInverseTarget={setConnInverseTarget}
-          connInverseRelType={connInverseRelType} setConnInverseRelType={setConnInverseRelType}
-          direction={connDirection} setDirection={setConnDirection}
-          onAddConnection={onAddConnection}
-          onAddInverseConnection={onAddInverseConnection}
-          onRemoveConnection={onRemoveConnection}
-          onRemoveIncoming={onRemoveIncoming || ((sourceId, relTypeId) => isDraft && onRemoveDraftIncoming(sourceId, relTypeId))}
-          onCreateRelType={onCreateRelType}
-          onNavigate={onNavigate}
-          preview={nodePreview}
-          open={connectionsOpen}
-          onToggle={toggleConnections}
-        />
-
-        {!isDraft && (
-          <section className="doc-section doc-section--flashcards">
-            <NodeFlashcards
-              graphId={graphId}
-              nodeId={selectedNodeId}
-              onError={onError}
-              onCardsChanged={onCardsChanged}
-              onReview={onReviewNote}
-            />
-          </section>
-        )}
+        <SidePanel
+          title="This note"
+          isOpen={!!notePanel}
+          onClose={closePanel}
+          defaultWidth={420}
+          className="note-panel"
+          onWidthChange={setPanelWidth}
+        >
+          <div id={panelId} className="note-panel-inner" onKeyDown={onPanelKeyDown}>
+            <div className="note-panel-tabs" role="tablist" aria-label="Note panel">
+              {[['links', 'Linked notes'], ['cards', 'Flashcards']].map(([tab, label]) => (
+                <button
+                  key={tab}
+                  ref={tabRefs[tab]}
+                  type="button"
+                  role="tab"
+                  id={`${panelId}-${tab}-tab`}
+                  aria-selected={notePanel === tab}
+                  aria-controls={`${panelId}-${tab}`}
+                  tabIndex={notePanel === tab ? 0 : -1}
+                  className={`note-panel-tab${notePanel === tab ? ' is-active' : ''}`}
+                  onClick={() => onNotePanelChange?.(tab)}
+                  onKeyDown={onTabKeyDown}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {/* Both tabs stay mounted, so the Flashcards button knows its count while hidden. */}
+            <div role="tabpanel" id={`${panelId}-links`} aria-labelledby={`${panelId}-links-tab`} hidden={notePanel !== 'links'}>
+              <NoteConnections
+                graph={graph}
+                selectedNodeId={selectedNodeId}
+                nodeTitle={nodeTitle}
+                isDraft={isDraft}
+                outgoing={outgoing}
+                incoming={incoming}
+                nodesList={nodesList}
+                relTypesList={relTypesList}
+                connTarget={connTarget} setConnTarget={setConnTarget}
+                connRelType={connRelType} setConnRelType={setConnRelType}
+                connInverseTarget={connInverseTarget} setConnInverseTarget={setConnInverseTarget}
+                connInverseRelType={connInverseRelType} setConnInverseRelType={setConnInverseRelType}
+                direction={connDirection} setDirection={setConnDirection}
+                onAddConnection={onAddConnection}
+                onAddInverseConnection={onAddInverseConnection}
+                onRemoveConnection={onRemoveConnection}
+                onRemoveIncoming={onRemoveIncoming || ((sourceId, relTypeId) => isDraft && onRemoveDraftIncoming(sourceId, relTypeId))}
+                onCreateRelType={onCreateRelType}
+                onNavigate={onNavigate}
+                preview={nodePreview}
+              />
+            </div>
+            <div role="tabpanel" id={`${panelId}-cards`} aria-labelledby={`${panelId}-cards-tab`} hidden={notePanel !== 'cards'}>
+              {isDraft
+                ? <p className="note-panel-empty">Save the note to add flashcards.</p>
+                : (
+                  <NodeFlashcards
+                    graphId={graphId}
+                    nodeId={selectedNodeId}
+                    onError={onError}
+                    onCardsChanged={onCardsChanged}
+                    onReview={onReviewNote}
+                    onCountChange={setCardCount}
+                  />
+                )}
+            </div>
+          </div>
+        </SidePanel>
       </div>
 
       <footer className="doc-statusbar">

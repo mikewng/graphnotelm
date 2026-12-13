@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { accountApi } from '../../../api'
+import { setAiToolsEnabled, useAiToolsEnabled } from '../../../utils/aiTools'
 import {
   decodeToken,
   formatExpiry,
@@ -17,6 +18,7 @@ import {
 } from '../primitives'
 
 export default function AccountSettings() {
+  const aiTools = useAiToolsEnabled()
   const [account, setAccount] = useState(null)
   const [loadError, setLoadError] = useState('')
 
@@ -189,6 +191,17 @@ export default function AccountSettings() {
         >
           Change password
         </SaveButton>
+      </SettingsGroup>
+
+      <SettingsGroup title="AI-assisted tools">
+        <SettingsToggle
+          label="Show AI-assisted tools"
+          description={aiTools
+            ? 'The Assistant chat, Extract note with AI, and Generate with AI are available.'
+            : 'The Assistant chat, Extract note with AI, and Generate with AI are hidden until you turn this back on.'}
+          checked={aiTools}
+          onChange={setAiToolsEnabled}
+        />
       </SettingsGroup>
 
       <SettingsGroup title="Session">

@@ -1,6 +1,6 @@
-import { forwardRef, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import SearchSelect from './SearchSelect'
-import { STARTER_RELATIONSHIPS, isTwoWay, linkExists, linkSummary, splitLinks } from '../utils/links'
+import { STARTER_RELATIONSHIPS, isTwoWay, linkExists, splitLinks } from '../utils/links'
 import { nextColor } from '../utils/typeColors'
 
 const ROW_H = 40         // height of one note in the neighbourhood map
@@ -214,7 +214,9 @@ export function StarterTypes({ relTypesList, onCreateRelType, intro = true }) {
 }
 
 // The "Linked notes" section under a note.
-const NoteConnections = forwardRef(function NoteConnections({
+// A note's links: who links to it, what it links to, and a builder for new links. Shown in
+// the note panel's Links tab.
+export default function NoteConnections({
   graph,
   selectedNodeId,
   nodeTitle,
@@ -235,9 +237,7 @@ const NoteConnections = forwardRef(function NoteConnections({
   onCreateRelType,
   onNavigate,
   preview,
-  open,
-  onToggle,
-}, ref) {
+}) {
   const [filter, setFilter] = useState('')
   const [expanded, setExpanded] = useState(() => new Set())
   useEffect(() => { setFilter(''); setExpanded(new Set()) }, [selectedNodeId])
@@ -312,19 +312,8 @@ const NoteConnections = forwardRef(function NoteConnections({
   const matches = (list, idKey) => list.some(e => getTitle(e[idKey]).toLowerCase().includes(filter.trim().toLowerCase()))
 
   return (
-    <section className="doc-section lk" ref={ref} aria-labelledby="lk-title">
-      <button type="button" className="doc-section-toggle" onClick={onToggle} aria-expanded={open}>
-        <span className={`doc-section-chevron${open ? ' open' : ''}`} aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M7 10l5 5 5-5" /></svg>
-        </span>
-        <span className="doc-section-title" id="lk-title">Linked notes</span>
-        <span className="lk-summary">
-          {total === 0 ? 'None yet' : linkSummary(split)}
-        </span>
-      </button>
-
-      {open && (
-        <div className="doc-section-body lk-body">
+    <section className="lk" aria-label="Linked notes">
+        <div className="lk-body">
           {total > 0 && (
             <NeighborhoodMap
               title={thisTitle}
@@ -447,9 +436,6 @@ const NoteConnections = forwardRef(function NoteConnections({
             )}
           </div>
         </div>
-      )}
     </section>
   )
-})
-
-export default NoteConnections
+}

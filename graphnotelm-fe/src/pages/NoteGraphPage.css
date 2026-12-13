@@ -1135,7 +1135,7 @@
 
 .mt-section { display: flex; flex-direction: column; gap: 8px; }
 
-.mt-section-head { display: flex; align-items: baseline; gap: 8px; }
+.mt-section-head { position: relative; display: flex; align-items: baseline; gap: 8px; }
 
 .mt-section-head h3 {
   font-size: 15px;
@@ -1149,12 +1149,41 @@
   font-variant-numeric: tabular-nums;
 }
 
-.mt-explainer {
-  font-size: 12.5px;
-  line-height: 1.5;
+/* Section explanations: an ⓘ whose text shows on hover or keyboard focus. The tooltip is
+   placed against the section heading, so it spans the panel instead of running off its edge. */
+.mt-info { align-self: center; display: inline-flex; }
+.mt-info-btn {
+  display: inline-flex;
+  padding: 2px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
   color: var(--text-3);
-  margin-bottom: 4px;
+  cursor: help;
 }
+.mt-info-btn:hover, .mt-info-btn:focus-visible { color: var(--text); }
+.mt-info-tip {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 5;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-2);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--text-2);
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity var(--t-fast), visibility var(--t-fast);
+  pointer-events: none;
+}
+.mt-info:hover .mt-info-tip,
+.mt-info-btn:focus-visible + .mt-info-tip { visibility: visible; opacity: 1; }
 
 .mt-list {
   list-style: none;
@@ -3556,3 +3585,57 @@
 .graph-viewport { transform-origin: 0 0; transform-box: view-box; }
 /* Mid-gesture nothing under the pointer needs hit-testing, and hover effects would only flicker. */
 .graph-svg.is-moving .graph-viewport { pointer-events: none; }
+
+/* ── Graph view: new-note form in the right-click menu ─────────────────── */
+.gv-ctx-menu--form { width: 340px; max-width: calc(100vw - 16px); max-height: none; overflow: visible; padding: 12px; }
+.gnn { display: flex; flex-direction: column; gap: 12px; font-family: var(--font-body); }
+.gnn-head { font-size: 13px; font-weight: 600; color: var(--text); }
+.gnn-field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--text-2); }
+.gnn-field > span em { font-style: normal; color: var(--text-3); margin-left: 4px; }
+.gnn-field input, .gnn-field select {
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 13px;
+}
+.gnn-field input:focus, .gnn-field select:focus { border-color: var(--accent); outline: none; }
+.gnn-link { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.gnn-token {
+  max-width: 120px;
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: var(--bg-3);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gnn-token--new { background: color-mix(in oklch, var(--accent) 20%, transparent); }
+.gnn-slot { flex: 1; min-width: 110px; }
+.gnn-slot--rel { flex: 1 1 170px; min-width: 150px; }
+.gnn-swap {
+  align-self: flex-start;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+.gnn-swap:hover { color: var(--text); background: var(--hover); }
+.gnn-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.gnn-slot--tag { flex: 0 1 130px; }
+.gnn-actions { display: flex; justify-content: flex-end; align-items: center; gap: 6px; padding-top: 2px; }
+.gnn-actions .btn-ghost { font-size: 12.5px; }
+.gnn-create { width: auto; margin: 0; padding: 6px 16px; }
+.gnn-row { display: flex; align-items: flex-end; gap: 14px; }
+.gnn-field--grow { flex: 1; }
+.gnn-field input[type="range"] { padding: 0; border: none; background: none; accent-color: var(--accent); }
+.gnn-check { display: inline-flex; align-items: center; gap: 6px; padding-bottom: 2px; font-size: 12.5px; color: var(--text-2); cursor: pointer; }
+.gnn-check input { margin: 0; accent-color: var(--accent); }

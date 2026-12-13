@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef, forwardRef } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, forwardRef } from 'react'
+import GraphNoteForm from './GraphNoteForm'
 
 function SubmenuItem({ label, items, onSelect, onClose }) {
   const [flyoutStyle, setFlyoutStyle] = useState(null)
@@ -58,28 +59,38 @@ function SubmenuItem({ label, items, onSelect, onClose }) {
 
 const GraphViewContextMenu = forwardRef(function GraphViewContextMenu({
   x, y, nodeId, nodeData, edgeData,
-  relTypesList, tagsList,
+  relTypesList, tagsList, nodes = [], foldersList = [], isPinned = false,
   onAddRelationship, onAddTag, onDeleteNode, onDeleteEdge, onChangeRelType,
   onQuickEdit, onCreateNote,
   onClose,
 }, ref) {
-  const [createNoteOpen, setCreateNoteOpen] = useState(false)
-  const [newNoteTitle, setNewNoteTitle] = useState('')
+  // The new-note form: open at once on empty canvas, or from "New linked note…" on a note.
+  const [linkedNoteOpen, setLinkedNoteOpen] = useState(false)
+  const [quickEditOpen, setQuickEditOpen] = useState(false)
+  const formOpen = (!nodeId && !edgeData) || linkedNoteOpen || quickEditOpen
 
-  function handleCreateNote() {
-    if (!newNoteTitle.trim()) return
-    onCreateNote?.(newNoteTitle.trim())
-    setNewNoteTitle('')
-    setCreateNoteOpen(false)
+  function handleCreateNote(data) {
+    onCreateNote?.(data)
     onClose()
   }
-  const [quickEditOpen, setQuickEditOpen] = useState(false)
-  const [editTitle, setEditTitle] = useState(nodeData?.title || '')
-  const [editConfidence, setEditConfidence] = useState(
-    nodeData?.metadata?.userConfidenceRate != null
-      ? nodeData.metadata.userConfidenceRate
-      : ''
-  )
+
+  // Keep the menu inside the window; the form makes it taller than the other menus.
+  const boxRef = useRef(null)
+  const [pos, setPos] = useState({ left: x, top: y })
+  useLayoutEffect(() => {
+    const el = boxRef.current
+    if (!el) return
+    const { width, height } = el.getBoundingClientRect()
+    setPos({
+      left: Math.max(8, Math.min(x, window.innerWidth - width - 8)),
+      top: Math.max(8, Math.min(y, window.innerHeight - height - 8)),
+    })
+  }, [x, y, formOpen])
+  const setRefs = el => {
+    boxRef.current = el
+    if (typeof ref === 'function') ref(el)
+    else if (ref) ref.current = el
+  }
 
   useEffect(() => {
     function onKey(e) { if (e.key === 'Escape') onClose() }
@@ -87,54 +98,48 @@ const GraphViewContextMenu = forwardRef(function GraphViewContextMenu({
     return () => document.removeEventListener('keydown', onKey)
   }, [onClose])
 
-  function handleQuickSave() {
-    onQuickEdit(nodeId, {
-      title: editTitle,
-      confidenceRate: editConfidence !== '' ? Number(editConfidence) : null,
-    })
+  function handleQuickEdit(data) {
+    onQuickEdit?.(nodeId, data)
     onClose()
   }
 
   return (
     <div
-      ref={ref}
-      className="gv-ctx-menu"
-      style={{ position: 'fixed', left: x, top: y }}
+      ref={setRefs}
+      className={`gv-ctx-menu${formOpen ? ' gv-ctx-menu--form' : ''}`}
+      style={{ position: 'fixed', left: pos.left, top: pos.top }}
     >
-      {/* Add Relationship */}
-      {/* Create Note — only shown when right-clicking empty canvas (no node, no edge) */}
-      {!nodeId && !edgeData && (
-        <>
-          <button
-            className={`gv-ctx-item gv-ctx-item--arrow${createNoteOpen ? ' hover' : ''}`}
-            onClick={() => { setCreateNoteOpen(v => !v); setNewNoteTitle('') }}
-          >
-            <span>Create Note</span>
-            <svg viewBox="0 0 8 8" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
-              <path d={createNoteOpen ? 'M2 6l3-2-3-2' : 'M2 2l3 2-3 2'} />
-            </svg>
-          </button>
-          {createNoteOpen && (
-            <div className="gv-ctx-quick-edit">
-              <div className="gv-ctx-quick-field">
-                <label>Note title</label>
-                <input
-                  value={newNoteTitle}
-                  onChange={e => setNewNoteTitle(e.target.value)}
-                  onKeyDown={e => e.key === 'Enter' && handleCreateNote()}
-                  placeholder="Enter title..."
-                  autoFocus
-                />
-              </div>
-              <button className="gv-ctx-quick-save" onClick={handleCreateNote} disabled={!newNoteTitle.trim()}>
-                Create
-              </button>
-            </div>
-          )}
-        </>
-      )}
+      {formOpen && (quickEditOpen && nodeData ? (
+        <GraphNoteForm
+          mode="edit"
+          note={{
+            id: nodeId,
+            title: nodeData.title || '',
+            tagIds: nodeData.tags || [],
+            folderId: nodeData.folderId || '',
+            rating: nodeData.metadata?.userConfidenceRate ?? 0,
+            pinned: isPinned,
+          }}
+          nodes={nodes}
+          relTypesList={relTypesList}
+          tagsList={tagsList}
+          foldersList={foldersList}
+          onSubmit={handleQuickEdit}
+          onCancel={onClose}
+        />
+      ) : (
+        <GraphNoteForm
+          nodes={nodes}
+          relTypesList={relTypesList}
+          tagsList={tagsList}
+          foldersList={foldersList}
+          linkFrom={linkedNoteOpen && nodeData ? { id: nodeId, title: nodeData.title } : null}
+          onSubmit={handleCreateNote}
+          onCancel={onClose}
+        />
+      ))}
       {/* Edge-specific actions — only when right-clicking a relationship edge */}
-      {edgeData && (
+      {edgeData && !formOpen && (
         <>
           <SubmenuItem
             label="Change Type"
@@ -156,8 +161,12 @@ const GraphViewContextMenu = forwardRef(function GraphViewContextMenu({
       )}
 
       {/* Node-specific actions — only when right-clicking on a node */}
-      {nodeId && (
+      {nodeId && !formOpen && (
         <>
+          <button className="gv-ctx-item" onClick={() => setLinkedNoteOpen(true)}>
+            New linked note…
+          </button>
+          <div className="gv-ctx-divider" />
           {relTypesList.length > 0 && (
             <SubmenuItem label="Add Relationship" items={relTypesList}
               onSelect={relTypeId => onAddRelationship(nodeId, relTypeId)} onClose={onClose} />
@@ -169,32 +178,9 @@ const GraphViewContextMenu = forwardRef(function GraphViewContextMenu({
           )}
 
           <div className="gv-ctx-divider" />
-          <button
-            className={`gv-ctx-item gv-ctx-item--arrow${quickEditOpen ? ' hover' : ''}`}
-            onClick={() => setQuickEditOpen(v => !v)}
-          >
-            <span>Quick Edit</span>
-            <svg viewBox="0 0 8 8" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
-              <path d={quickEditOpen ? 'M2 6l3-2-3-2' : 'M2 2l3 2-3 2'} />
-            </svg>
+          <button className="gv-ctx-item" onClick={() => setQuickEditOpen(true)}>
+            Quick edit…
           </button>
-
-          {quickEditOpen && (
-            <div className="gv-ctx-quick-edit">
-              <div className="gv-ctx-quick-field">
-                <label>Title</label>
-                <input value={editTitle} onChange={e => setEditTitle(e.target.value)}
-                  onKeyDown={e => e.key === 'Enter' && handleQuickSave()} autoFocus />
-              </div>
-              <div className="gv-ctx-quick-field">
-                <label>Self-rating (0–10)</label>
-                <input type="number" min="0" max="10" step="0.1"
-                  value={editConfidence} onChange={e => setEditConfidence(e.target.value)}
-                  onKeyDown={e => e.key === 'Enter' && handleQuickSave()} />
-              </div>
-              <button className="gv-ctx-quick-save" onClick={handleQuickSave}>Save</button>
-            </div>
-          )}
 
           <div className="gv-ctx-divider" />
           <button className="gv-ctx-item gv-ctx-item--danger"

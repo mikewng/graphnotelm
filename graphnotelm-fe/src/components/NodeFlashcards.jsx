@@ -22,7 +22,8 @@ function Icon({ name }) {
 
 // The flashcards under a note in the editor: read them, quiz yourself with the
 // answers hidden, and add, edit or delete cards without leaving the note.
-export default function NodeFlashcards({ graphId, nodeId, onError, onCardsChanged, onReview }) {
+// onCountChange gets the number of cards (null while they load), for the note's Flashcards button.
+export default function NodeFlashcards({ graphId, nodeId, onError, onCardsChanged, onReview, onCountChange }) {
   const [cards, setCards] = useState(null) // null while loading
   const [front, setFront] = useState('')
   const [back, setBack] = useState('')
@@ -52,6 +53,8 @@ export default function NodeFlashcards({ graphId, nodeId, onError, onCardsChange
       })
     return () => { cancelled = true }
   }, [graphId, nodeId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => { onCountChange?.(cards ? cards.length : null) }, [cards]) // eslint-disable-line react-hooks/exhaustive-deps
 
   async function run(action) {
     setBusy(true)

@@ -6,6 +6,7 @@ import SettingsModal from '../components/settings/SettingsModal'
 import GraphThumbnail, { graphHue } from '../components/GraphThumbnail'
 import { getLastOpened, markGraphOpened, forgetGraph, formatRelativeTime, sortGraphs } from '../utils/recentGraphs'
 import './HomePage.css'
+import { useAiToolsEnabled } from '../utils/aiTools'
 
 const VIEW_MODE_KEY = 'graphnotelm:homeViewMode'
 const SORT_KEY = 'graphnotelm:homeSort'
@@ -107,6 +108,7 @@ function CardMenu({ graph, archived, onOpen, onEdit, onArchive, onRestore, onHar
 }
 
 export default function HomePage() {
+  const aiTools = useAiToolsEnabled()
   const [graphs, setGraphs] = useState([])
   const [graphsLoaded, setGraphsLoaded] = useState(false)
   const [archivedGraphs, setArchivedGraphs] = useState([])
@@ -333,7 +335,7 @@ export default function HomePage() {
       <Modal modal={modal} onCancel={() => setModal(null)} />
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
 
-      {showExtract && (
+      {aiTools && showExtract && (
         <div className="extract-backdrop" onClick={e => { if (e.target === e.currentTarget && !extractLoading) closeExtract() }}>
           <div className="extract-modal" role="dialog" aria-modal="true" aria-labelledby="extract-title">
             <div className="extract-header">
@@ -438,11 +440,13 @@ export default function HomePage() {
                   <span className="start-card-label">Blank notegraph</span>
                   <span className="start-card-sub">Start from an empty page</span>
                 </button>
-                <button className="start-card" onClick={() => setShowExtract(true)}>
-                  <span className="start-card-art start-card-art--ai"><Icon name="sparkle" size={30} /></span>
-                  <span className="start-card-label">Generate with AI</span>
-                  <span className="start-card-sub">Turn pasted text into linked notes</span>
-                </button>
+                {aiTools && (
+                  <button className="start-card" onClick={() => setShowExtract(true)}>
+                    <span className="start-card-art start-card-art--ai"><Icon name="sparkle" size={30} /></span>
+                    <span className="start-card-label">Generate with AI</span>
+                    <span className="start-card-sub">Turn pasted text into linked notes</span>
+                  </button>
+                )}
                 <button className="start-card" onClick={() => importInputRef.current.click()}>
                   <span className="start-card-art start-card-art--import"><Icon name="upload" size={30} /></span>
                   <span className="start-card-label">Import</span>

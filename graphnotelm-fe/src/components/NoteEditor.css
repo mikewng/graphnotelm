@@ -572,7 +572,9 @@ div.tb-tier-3 { display: flex; }
   position: relative;
   width: 100%;
   max-width: var(--page-w);
-  min-height: max(62vh, 480px);
+  /* A Google Docs page at 100% zoom: US Letter, 11in at 96px per inch. Clicks below the
+     text focus the editor, so the whole page is the writing area. */
+  min-height: 1056px;
   display: flex;
   flex-direction: column;
   padding: 32px clamp(16px, 4%, 40px) 24px;
@@ -1053,7 +1055,52 @@ div.tb-tier-3 { display: flex; }
   font-variant-numeric: tabular-nums;
 }
 
-.lk-body { gap: 20px; }
+.lk-body { display: flex; flex-direction: column; gap: 20px; }
+
+/* ── Note panel: linked notes and flashcards beside the note, one tab at a time ── */
+.doc-panel-buttons { margin-left: auto; display: inline-flex; gap: 6px; }
+.doc-panel-buttons .doc-links-summary { margin-left: 0; }
+.doc-links-summary.is-active {
+  color: var(--text);
+  border-color: var(--accent);
+  background: color-mix(in oklch, var(--accent) 14%, transparent);
+}
+
+.note-panel-inner {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 10px 14px 20px;
+  font-family: var(--font-body);
+}
+.note-panel-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg-2);
+}
+.note-panel-tab {
+  flex: 1;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-family: var(--font-body);
+  font-size: 13px;
+  cursor: pointer;
+}
+.note-panel-tab:hover { color: var(--text); background: var(--hover); }
+.note-panel-tab.is-active { color: var(--text); background: var(--bg-3); font-weight: 600; }
+.note-panel-empty { font-size: 13px; color: var(--text-3); }
+.note-panel .search-select-input { font-family: var(--font-body); font-size: 13px; }
+/* The neighbourhood map needs width; in a narrow panel the lists below carry the same links. */
+@container (max-width: 520px) {
+  .note-panel-inner .lk-map { display: none; }
+}
 
 /* Neighbourhood map: notes linking here | connectors | this note | connectors | notes it links to */
 .lk-map {
@@ -1403,7 +1450,6 @@ div.tb-tier-3 { display: flex; }
 .lk-add:disabled { background: var(--bg-3); color: var(--text-3); }
 
 /* Jumping to Linked notes lands below the sticky top bar, not under it */
-.doc-section.lk { scroll-margin-top: 170px; }
 
 /* "+N more" / "Show fewer" in the neighbourhood map */
 button.lk-map-more {

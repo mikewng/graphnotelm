@@ -43,7 +43,7 @@ function renderFor(props = {}) {
       connInverseTarget="" setConnInverseTarget={noop} connInverseRelType="" setConnInverseRelType={noop}
       direction="out" setDirection={noop}
       onAddConnection={noop} onAddInverseConnection={noop} onNavigate={noop}
-      preview={{ show: noop, hide: noop }} open onToggle={noop}
+      preview={{ show: noop, hide: noop }}
       {...handlers} {...props}
     />,
   ))
@@ -55,7 +55,8 @@ const groupTitled = text => [...container.querySelectorAll('.lk-group')].find(g 
 describe('NoteConnections', () => {
   it('lists two-way links under Both ways, whichever note stores them', () => {
     renderFor()
-    expect(container.querySelector('.lk-summary').textContent).toBe('1 out · 0 in · 2 both ways')
+    expect(groupTitled('From this note').querySelector('.lk-count').textContent).toBe('1')
+    expect(groupTitled('Both ways').querySelector('.lk-count').textContent).toBe('2')
     const both = groupTitled('Both ways')
     expect(both.textContent).toContain('Calculus')
     expect(both.textContent).toContain('Geometry')

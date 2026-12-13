@@ -16,6 +16,7 @@ import ManageTypesOverlay from '../components/ManageTypesOverlay'
 import NodeTableView from '../components/NodeTableView'
 import Modal from '../components/Modal'
 import './NoteGraphPage.css'
+import { useAiToolsEnabled } from '../utils/aiTools'
 
 const DRAFT_ID = '__draft__'
 
@@ -34,6 +35,7 @@ function dictToArray(dict) {
 }
 
 export default function NoteGraphPage() {
+  const aiTools = useAiToolsEnabled()
   const { id } = useParams()
   const navigate = useNavigate()
   const location = useLocation()
@@ -58,6 +60,9 @@ export default function NoteGraphPage() {
   const [showMetadataSidebar, setShowMetadataSidebar] = useState(false)
   const [showChat, setShowChat] = useState(false)
   const [showStudyPath, setShowStudyPath] = useState(false)
+  // The note panel's open tab ('links' | 'cards') or null. It stays open from note to note,
+  // but every notegraph opens with it closed.
+  const [notePanel, setNotePanelState] = useState(null)
   // Which screen fills the main area: the note editor, or one of the full-width views.
   const [mainView, setMainView] = useState('editor') // 'editor' | 'table' | 'flashcards' | 'review'
   // The open review: `key` remounts the screen per session, `returnTo` is where leaving it goes.
@@ -401,10 +406,17 @@ export default function NoteGraphPage() {
     proceed(null)
   }, [selectedNodeId, nodeHistory, historyIdx]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // The assistant and the study path panel share the right edge, so opening one closes the other.
+  // The assistant, the study path and the note panel share the right edge, so opening one
+  // closes the others.
   function toggleChat() {
     setShowStudyPath(false)
+    setNotePanel(null)
     setShowChat(v => !v)
+  }
+
+  function setNotePanel(tab) {
+    if (tab) { setShowChat(false); setShowStudyPath(false) }
+    setNotePanelState(tab)
   }
 
   // Opens the review screen — from the split editor in graph view too, so leave the graph.
@@ -453,6 +465,7 @@ export default function NoteGraphPage() {
 
   function toggleStudyPath() {
     setShowChat(false)
+    setNotePanel(null)
     setShowStudyPath(v => !v)
   }
 
@@ -975,7 +988,7 @@ export default function NoteGraphPage() {
     <div className="page">
       <Modal modal={modal} onCancel={() => setModal(null)} />
 
-      {showExtract && (
+      {aiTools && showExtract && (
         <div className="extract-backdrop" onClick={e => { if (e.target === e.currentTarget && !extractLoading) { setShowExtract(false); setExtractContent('') } }}>
           <div className="extract-modal">
             <div className="extract-header">
@@ -1017,12 +1030,13 @@ export default function NoteGraphPage() {
           nodes={nodesList}
           tagDefs={graph.tags || {}}
           relDefs={graph.relationships || {}}
+          foldersList={foldersList}
           selectedNodeId={selectedNodeId}
           onClose={() => setShowGraph(false)}
           onSelectNode={node => { navigateTo(node.id); setShowGraph(false) }}
           onHighlightNode={node => navigateTo(node.id)}
           showChat={showChat}
-          onToggleChat={toggleChat}
+          onToggleChat={aiTools ? toggleChat : undefined}
           showStudyPath={showStudyPath}
           onToggleStudyPath={toggleStudyPath}
           studyHighlight={showStudyPath ? studyHighlight : null}
@@ -1044,24 +1058,29 @@ export default function NoteGraphPage() {
             }
             catch (err) { showError(err.message) }
           }}
-          onEditQuickEdit={async (nodeId, { title, confidenceRate }) => {
+          onEditQuickEdit={async (nodeId, { title, rating, pinned, tagIds, folderId, link, open }) => {
+            // Saves only what changed. The title goes without the note body: a note not yet
+            // opened has no body loaded here, and sending an empty one would erase its text.
+            const node = graph.nodes?.[nodeId]
+            const before = node?.tags || []
             try {
-              const node = graph.nodes?.[nodeId]
-              await noteNodeApi.saveContent(id, nodeId, { title, note: node?.note || '' })
-              const updated = confidenceRate != null
-                ? await noteNodeApi.updateMetadata(id, nodeId, {
-                    userConfidenceRate: confidenceRate,
-                    llmMetadata: node?.metadata?.llmMetadata ?? null,
-                  })
-                : null
-              mergeNodeIntoGraph(nodeId, {
-                title,
-                ...(updated && {
-                  metadata: { ...node?.metadata, userConfidenceRate: confidenceRate },
-                  confidence: updated.confidence,
-                }),
-              })
+              if (title !== node?.title) await noteNodeApi.saveContent(id, nodeId, { title })
+              if (rating !== (node?.metadata?.userConfidenceRate ?? 0))
+                await noteNodeApi.updateMetadata(id, nodeId, { userConfidenceRate: rating, llmMetadata: node?.metadata?.llmMetadata ?? null })
+              if (pinned !== pinnedNodeIds.has(nodeId)) await handleTogglePin(nodeId)
+              for (const tagId of tagIds.filter(t => !before.includes(t))) await noteNodeApi.addTag(id, nodeId, tagId)
+              for (const tagId of before.filter(t => !tagIds.includes(t))) await noteNodeApi.removeTag(id, nodeId, tagId)
+              if ((folderId || null) !== (node?.folderId || null)) await folderApi.moveNode(id, nodeId, folderId)
+              if (link) {
+                const [from, to] = link.outgoing ? [nodeId, link.otherId] : [link.otherId, nodeId]
+                await noteNodeApi.addRelationship(id, from, to, link.relationshipId)
+              }
             } catch (err) { showError(err.message) }
+            await loadGraph()
+            if (open) {
+              navigateTo(nodeId)
+              setShowGraph(false)
+            }
           }}
           onEditDeleteNode={(nodeId) => {
             const node = graph.nodes?.[nodeId]
@@ -1105,18 +1124,30 @@ export default function NoteGraphPage() {
               }))
             } catch (err) { showError(err.message) }
           }}
-          onCreateNote={async (title, graphX, graphY) => {
+          onCreateNote={async ({ title, tagIds = [], folderId = null, link = null, open = false }, graphX, graphY) => {
+            let createdId = null
             try {
               const created = await noteNodeApi.create(id, { title, note: '' })
-              if (created?.id) {
+              createdId = created?.id
+              if (createdId) {
                 if (graphX != null && graphY != null)
-                  graphViewRef.current?.seedPosition(created.id, graphX, graphY)
-                await loadGraph()
-                navigateTo(created.id)
-              } else {
-                await loadGraph()
+                  graphViewRef.current?.seedPosition(createdId, graphX, graphY)
+                for (const tagId of tagIds) await noteNodeApi.addTag(id, createdId, tagId)
+                if (folderId) await folderApi.moveNode(id, createdId, folderId)
+                if (link) {
+                  const [from, to] = link.outgoing ? [createdId, link.otherId] : [link.otherId, createdId]
+                  await noteNodeApi.addRelationship(id, from, to, link.relationshipId)
+                }
               }
-            } catch (err) { showError(err.message) }
+            } catch (err) {
+              // The note exists even if a tag, folder or link failed; say what didn't stick.
+              showError(createdId ? `Note created, but: ${err.message}` : err.message)
+            }
+            await loadGraph()
+            if (createdId) {
+              navigateTo(createdId)
+              if (open) setShowGraph(false)
+            }
           }}
           pinnedNodeIds={pinnedNodeIds}
           onSelectNodeSplit={node => navigateTo(node.id)}
@@ -1162,6 +1193,8 @@ export default function NoteGraphPage() {
                 onRemoveConnection={handleRemoveConnection}
                 onRemoveIncoming={handleRemoveIncomingConnection}
                 onCreateRelType={createRelType}
+                notePanel={notePanel}
+                onNotePanelChange={setNotePanel}
                 onNavigate={navigateTo}
                 isPinned={selectedNodeId !== '__draft__' && pinnedNodeIds.has(selectedNodeId)}
                 onTogglePin={() => handleTogglePin(selectedNodeId)}
@@ -1283,10 +1316,11 @@ export default function NoteGraphPage() {
             <StudyPathIcon />
             <span className="btn-label">Study Path</span>
           </button>
+          {aiTools && (
           <button
             className={`btn-icon-header${showChat ? ' btn-icon-header--active' : ''}`}
             onClick={toggleChat}
-            title="Assistant (Ctrl+/)"
+            title="Assistant"
           >
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ width: 15, height: 15, flexShrink: 0 }}>
               <path d="M2.5 4L13.5 4A1 1 0 0114.5 5L14.5 11A1 1 0 0113.5 12L6 12L3.5 14L3.5 12A1 1 0 012.5 11Z" />
@@ -1294,6 +1328,7 @@ export default function NoteGraphPage() {
             </svg>
             <span className="btn-label">Assistant</span>
           </button>
+          )}
           <div className="header-more" ref={headerMenuRef}>
             <button
               className={`btn-icon-header gp-more${showHeaderMenu ? ' btn-icon-header--active' : ''}`}
@@ -1309,9 +1344,11 @@ export default function NoteGraphPage() {
             </button>
             {showHeaderMenu && (
               <div className="header-more-menu" role="menu">
-                <button role="menuitem" onClick={() => { setShowHeaderMenu(false); setShowExtract(true) }}>
-                  <ExtractIcon />Extract note with AI
-                </button>
+                {aiTools && (
+                  <button role="menuitem" onClick={() => { setShowHeaderMenu(false); setShowExtract(true) }}>
+                    <ExtractIcon />Extract note with AI
+                  </button>
+                )}
                 <button role="menuitem" onClick={() => { setShowHeaderMenu(false); setShowManageTypes(true) }}>
                   <span className="app-icon icon-gear" />Tags &amp; relationships
                 </button>
@@ -1427,6 +1464,8 @@ export default function NoteGraphPage() {
               onRemoveConnection={handleRemoveConnection}
               onRemoveIncoming={handleRemoveIncomingConnection}
               onCreateRelType={createRelType}
+              notePanel={notePanel}
+              onNotePanelChange={setNotePanel}
               onNavigate={navigateTo}
               onCreateNode={handleCreateNode}
               isPinned={selectedNodeId !== '__draft__' && pinnedNodeIds.has(selectedNodeId)}
@@ -1444,7 +1483,7 @@ export default function NoteGraphPage() {
       />
 
       <ChatSideBar
-        isOpen={showChat}
+        isOpen={aiTools && showChat}
         onClose={() => setShowChat(false)}
         graphId={id}
         graphName={graphName}

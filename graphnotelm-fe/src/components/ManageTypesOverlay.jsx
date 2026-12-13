@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import SidePanel from './SidePanel'
 import { TYPE_PALETTE, nextColor } from '../utils/typeColors'
@@ -149,6 +149,28 @@ function TrashIcon() {
   )
 }
 
+// An ⓘ beside a section heading whose explanation shows on hover or keyboard focus, and is
+// read out as the button's description. Escape hides it again.
+function InfoTip({ label, children }) {
+  const id = useId()
+  return (
+    <span className="mt-info">
+      <button
+        type="button"
+        className="mt-info-btn"
+        aria-label={`About ${label}`}
+        aria-describedby={id}
+        onKeyDown={e => { if (e.key === 'Escape') e.currentTarget.blur() }}
+      >
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
+          <circle cx="8" cy="8" r="6.25" /><path d="M8 7.25v4M8 4.9v.05" />
+        </svg>
+      </button>
+      <span role="tooltip" id={id} className="mt-info-tip">{children}</span>
+    </span>
+  )
+}
+
 function UsageBadge({ count, unit }) {
   if (count === 0) return <span className="mt-usage is-unused" title={`No ${unit}s use this yet`}>Unused</span>
   return <span className="mt-usage">{count} {unit}{count === 1 ? '' : 's'}</span>
@@ -257,8 +279,10 @@ export default function ManageTypesOverlay({
           <div className="mt-section-head">
             <h3 id="mt-tags-title">Tags</h3>
             <span className="mt-section-count">{tagsList.length}</span>
+            <InfoTip label="tags">
+              Label notes by topic. Each tag's colour marks its notes in the sidebar and the graph. Click a name or colour to change it.
+            </InfoTip>
           </div>
-          <p className="mt-explainer">Label notes by topic. Each tag's colour marks its notes in the sidebar and the graph. Click a name or colour to change it.</p>
 
           <ul className="mt-list">
             {tagsList.map(t => (
@@ -280,12 +304,12 @@ export default function ManageTypesOverlay({
           <div className="mt-section-head">
             <h3 id="mt-rels-title">Relationships</h3>
             <span className="mt-section-count">{relTypesList.length}</span>
+            <InfoTip label="relationships">
+              How notes connect. A <b>one-way</b> relationship reads differently from each end: “Algebra is a prerequisite of Calculus”
+              reads backwards as “Calculus requires Algebra” (its reverse name). A <b>two-way</b> relationship, like “related to”,
+              reads the same from both notes. Study Path orders what to learn using one-way relationships only.
+            </InfoTip>
           </div>
-          <p className="mt-explainer">
-            How notes connect. A <b>one-way</b> relationship reads differently from each end: “Algebra is a prerequisite of Calculus”
-            reads backwards as “Calculus requires Algebra” (its reverse name). A <b>two-way</b> relationship, like “related to”,
-            reads the same from both notes. Study Path orders what to learn using one-way relationships only.
-          </p>
 
           <ul className="mt-list">
             {relTypesList.map(r => (

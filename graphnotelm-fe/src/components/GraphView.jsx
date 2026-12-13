@@ -108,7 +108,7 @@ const GraphView = forwardRef(function GraphView({
   nodes, tagDefs, relDefs = {}, selectedNodeId,
   onClose, onSelectNode, onSelectNodeSplit, showChat, onToggleChat,
   showStudyPath, onToggleStudyPath, studyHighlight = null,
-  tagsList: tagsListProp, relTypesList,
+  tagsList: tagsListProp, relTypesList, foldersList = [],
   onEditAddRelationship, onEditAddTag, onEditDeleteNode, onEditDeleteEdge, onEditQuickEdit, onCreateNote,
   onEditChangeRelType,
   renderSplitPanel,
@@ -148,7 +148,13 @@ const GraphView = forwardRef(function GraphView({
   const layoutSizeRef = useRef(null)                       // canvas size graph space is laid out in
 
   useImperativeHandle(ref, () => ({
-    seedPosition: (nodeId, x, y) => { nodePositionsRef.current[nodeId] = { x, y } },
+    // A note created at the cursor stays there. As only a starting point, the layout would pull
+    // it away (a note with no links yet is its own cluster, sent to its own spot); in the saved
+    // arrangement it's held where it was placed, like a note the user moved.
+    seedPosition: (nodeId, x, y) => {
+      nodePositionsRef.current[nodeId] = { x, y }
+      queueLayoutSave(layoutKey(compactMode), [{ id: nodeId, x, y }])
+    },
   }))
 
   // ── Saved arrangement ─────────────────────────────────────────────────────
@@ -900,7 +906,8 @@ const GraphView = forwardRef(function GraphView({
         event.stopPropagation()
         clearTimeout(d._hoverTimer)
         clearHighlight()
-        setContextMenu({ x: event.clientX, y: event.clientY, nodeId: d.id })
+        // A linked note made from here starts just beside this one.
+        setContextMenu({ x: event.clientX, y: event.clientY, nodeId: d.id, graphX: d.x + 70, graphY: d.y + 50 })
       })
       .on('mouseover', (event, d) => {
         clearTimeout(d._hoverTimer)
@@ -931,7 +938,7 @@ const GraphView = forwardRef(function GraphView({
         } else if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
           event.preventDefault()
           const rect = event.currentTarget.getBoundingClientRect()
-          setContextMenu({ x: rect.right, y: rect.top, nodeId: d.id })
+          setContextMenu({ x: rect.right, y: rect.top, nodeId: d.id, graphX: d.x + 70, graphY: d.y + 50 })
         } else if (natural && event.shiftKey && NUDGE[event.key]) {
           // Shift+arrows move the focused note, the keyboard's way to drag; Alt for fine steps.
           event.preventDefault()
@@ -1558,17 +1565,20 @@ const GraphView = forwardRef(function GraphView({
           <StudyPathIcon />
           Study Path
         </button>
-        <button
-          className={`btn-icon-header${showChat ? ' btn-icon-header--active' : ''}`}
-          onClick={onToggleChat}
-          title="Assistant"
-        >
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ width: 13, height: 13, flexShrink: 0 }}>
-            <path d="M2.5 4L13.5 4A1 1 0 0114.5 5L14.5 11A1 1 0 0113.5 12L6 12L3.5 14L3.5 12A1 1 0 012.5 11Z" />
-            <line x1="5.5" y1="7" x2="5.5" y2="7.01" /><line x1="8" y1="7" x2="8" y2="7.01" /><line x1="10.5" y1="7" x2="10.5" y2="7.01" />
-          </svg>
-          Assistant
-        </button>
+        {/* No handler when the AI-assisted tools are turned off in Settings. */}
+        {onToggleChat && (
+          <button
+            className={`btn-icon-header${showChat ? ' btn-icon-header--active' : ''}`}
+            onClick={onToggleChat}
+            title="Assistant"
+          >
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ width: 13, height: 13, flexShrink: 0 }}>
+              <path d="M2.5 4L13.5 4A1 1 0 0114.5 5L14.5 11A1 1 0 0113.5 12L6 12L3.5 14L3.5 12A1 1 0 012.5 11Z" />
+              <line x1="5.5" y1="7" x2="5.5" y2="7.01" /><line x1="8" y1="7" x2="8" y2="7.01" /><line x1="10.5" y1="7" x2="10.5" y2="7.01" />
+            </svg>
+            Assistant
+          </button>
+        )}
       </div>
       <div className={`graph-body${splitMode ? ' graph-body--split' : ''}`}>
         <div
@@ -1690,7 +1700,10 @@ const GraphView = forwardRef(function GraphView({
           onDeleteEdge={(src, tgt, relId) => onEditDeleteEdge?.(src, tgt, relId)}
           onChangeRelType={(src, tgt, oldRelId, newRelId) => onEditChangeRelType?.(src, tgt, oldRelId, newRelId)}
           onQuickEdit={(nodeId, data) => onEditQuickEdit?.(nodeId, data)}
-          onCreateNote={(title) => onCreateNote?.(title, contextMenu.graphX, contextMenu.graphY)}
+          nodes={nodes}
+          foldersList={foldersList}
+          isPinned={!!contextMenu.nodeId && pinnedNodeIds.has(contextMenu.nodeId)}
+          onCreateNote={data => onCreateNote?.(data, contextMenu.graphX, contextMenu.graphY)}
           onClose={() => setContextMenu(null)}
         />
       )}
